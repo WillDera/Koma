@@ -17,9 +17,6 @@ class ReaderViewProps {
   /// Notifier holding the current flat page index (drives page indicator).
   final ValueNotifier<int> currentPage;
 
-  /// Per-page pinch-zoom controllers (paged mode only).
-  final List<TransformationController> zoomControllers;
-
   // ── Callbacks into the parent state ──────────────────────────────
   final ValueChanged<int> onPageChanged;
   final ValueChanged<int> onGoToPage;
@@ -34,7 +31,6 @@ class ReaderViewProps {
     required this.pages,
     required this.settings,
     required this.currentPage,
-    required this.zoomControllers,
     required this.onPageChanged,
     required this.onGoToPage,
     required this.onToggleToolbar,

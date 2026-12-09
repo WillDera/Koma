@@ -113,7 +113,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// hit this on every page transition; skip the query when unchanged.
   int? _bookmarkChapterId;
   int? _bookmarkPageNumber;
-  final List<TransformationController> _zoomCtrls = [];
   Timer? _saveTimer;
   Timer? _readingTimer;
   int _elapsedReadingSeconds = 0;
@@ -217,10 +216,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     _showToolbar.dispose();
     _pageCount.dispose();
     _isBookmarked.dispose();
-    for (final c in _zoomCtrls) {
-      c.dispose();
-    }
-    _zoomCtrls.clear();
     disposePreloadManager();
     super.dispose();
   }
@@ -536,12 +531,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         );
         _pageCount.value = pageCount;
         setState(() {
-          _zoomCtrls.addAll(
-            List.generate(
-              pageDataList.length,
-              (_) => TransformationController(),
-            ),
-          );
           _loading = false;
         });
         await _initProgress();
@@ -574,9 +563,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       _pageCount.value = pageCount;
 
       setState(() {
-        _zoomCtrls.addAll(
-          List.generate(pageDataList.length, (_) => TransformationController()),
-        );
         _loading = false;
       });
 
@@ -1090,19 +1076,13 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         return;
       }
 
-      // Use mixin to preload with memory management
-      final success = await preloadNextChapter(nextPages, _currentChapter!);
+      // Use mixin to preload with memory management. Page-stack rebuild
+      // comes from onPagesUpdated → _pageCount; no full-reader setState
+      // and no per-page controllers to grow.
+      await preloadNextChapter(nextPages, _currentChapter!);
       if (!_isLive(session)) {
         _isNextChapterPreloading = false;
         return;
-      }
-      if (success) {
-        // Add zoom controllers for new pages. Page-stack rebuild comes from
-        // onPagesUpdated → _pageCount; no full-reader setState.
-        final newPagesCount = nextPages.length + 1; // +1 for transition page
-        for (int i = 0; i < newPagesCount; i++) {
-          _zoomCtrls.add(TransformationController());
-        }
       }
       _isNextChapterPreloading = false;
     } catch (_) {
@@ -1119,7 +1099,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     if (added && mounted) {
       // onPagesUpdated already bumped _pageCount for the inserted page.
       _isLastPageTransition = true;
-      _zoomCtrls.add(TransformationController());
     }
   }
 
@@ -1454,7 +1433,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     pages: _pages,
     settings: _settings,
     currentPage: _currentPageNotifier,
-    zoomControllers: _zoomCtrls,
     onPageChanged: _onPageChanged,
     onGoToPage: _goToPage,
     onToggleToolbar: _toggleToolbar,
