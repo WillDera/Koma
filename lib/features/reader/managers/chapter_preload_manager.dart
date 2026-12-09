@@ -30,7 +30,11 @@ class ChapterPreloadManager {
   bool _disposed = false;
 
   /// Gets the list of pages (read-only).
-  List<PageData> get pages => List.unmodifiable(_pages);
+  ///
+  /// Wraps the live list — no copy. [List.unmodifiable] allocated a fresh
+  /// list on every access, and the webtoon scroll listener hits this getter
+  /// multiple times per frame.
+  List<PageData> get pages => UnmodifiableListView<PageData>(_pages);
 
   /// Gets the current number of pages.
   int get pageCount => _pages.length;
