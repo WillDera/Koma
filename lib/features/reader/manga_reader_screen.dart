@@ -98,6 +98,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       ItemPositionsListener.create();
   final ValueNotifier<int> _currentPageNotifier = ValueNotifier<int>(0);
   final ValueNotifier<bool> _showToolbar = ValueNotifier<bool>(false);
+
+  /// Flat page-list length. Bumped on chapter preload / transition insert so
+  /// only the page stack and page-count chrome rebuild — not the whole reader.
+  final ValueNotifier<int> _pageCount = ValueNotifier<int>(0);
   bool _showNavigationOverlay = false;
   bool _didShowNavigationOverlay = false;
 
@@ -211,6 +215,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     _pageCtrl.dispose();
     _currentPageNotifier.dispose();
     _showToolbar.dispose();
+    _pageCount.dispose();
     _isBookmarked.dispose();
     for (final c in _zoomCtrls) {
       c.dispose();
@@ -526,9 +531,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         initializePreloadManager(
           pageDataList,
           onPagesUpdated: () {
-            if (_isLive(session)) setState(() {});
+            if (_isLive(session)) _pageCount.value = pageCount;
           },
         );
+        _pageCount.value = pageCount;
         setState(() {
           _zoomCtrls.addAll(
             List.generate(
@@ -562,9 +568,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       initializePreloadManager(
         pageDataList,
         onPagesUpdated: () {
-          if (_isLive(session)) setState(() {});
+          if (_isLive(session)) _pageCount.value = pageCount;
         },
       );
+      _pageCount.value = pageCount;
 
       setState(() {
         _zoomCtrls.addAll(
@@ -1090,13 +1097,12 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         return;
       }
       if (success) {
-        // Add zoom controllers for new pages
+        // Add zoom controllers for new pages. Page-stack rebuild comes from
+        // onPagesUpdated → _pageCount; no full-reader setState.
         final newPagesCount = nextPages.length + 1; // +1 for transition page
-        setState(() {
-          for (int i = 0; i < newPagesCount; i++) {
-            _zoomCtrls.add(TransformationController());
-          }
-        });
+        for (int i = 0; i < newPagesCount; i++) {
+          _zoomCtrls.add(TransformationController());
+        }
       }
       _isNextChapterPreloading = false;
     } catch (_) {
@@ -1111,10 +1117,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
     final added = addLastChapterTransition(chap);
     if (added && mounted) {
-      setState(() {
-        _isLastPageTransition = true;
-        _zoomCtrls.add(TransformationController());
-      });
+      // onPagesUpdated already bumped _pageCount for the inserted page.
+      _isLastPageTransition = true;
+      _zoomCtrls.add(TransformationController());
     }
   }
 
@@ -1535,30 +1540,38 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
             final props = _viewProps();
             return Stack(
               children: [
-                // Page stack is isolated from toolbar chrome rebuilds.
-                RepaintBoundary(
-                  child: ColorFilterWidget(
-                    brightness: _settings.brightness,
-                    contrast: _settings.contrast,
-                    saturation: _settings.saturation,
-                    invertColors: _settings.invertColors,
-                    tint: _settings.tintColor,
-                    tintOpacity: _settings.tintOpacity,
-                    paperMultiply: sepiaOnPanels ? AppColors.sepiaBg : null,
-                    child: isContinuous
-                        ? MangaImageViewWebtoon(
-                            props: props,
-                            itemScrollController: _itemScrollCtrl,
-                            itemPositionsListener: _itemPositionsListener,
-                          )
-                        : MangaImageViewPaged(
-                            props: props,
-                            pageController: _pageCtrl,
-                            axis: axis,
-                            reverse: reverse,
-                            bookMode: _isBookModeActive,
-                          ),
-                  ),
+                // Page stack rebuilds on _pageCount (chapter preload) without
+                // a full-reader setState; other chrome rebuilds stay on their
+                // own listenables.
+                ValueListenableBuilder<int>(
+                  valueListenable: _pageCount,
+                  builder: (_, _, _) {
+                    final pageProps = _viewProps();
+                    return RepaintBoundary(
+                      child: ColorFilterWidget(
+                        brightness: _settings.brightness,
+                        contrast: _settings.contrast,
+                        saturation: _settings.saturation,
+                        invertColors: _settings.invertColors,
+                        tint: _settings.tintColor,
+                        tintOpacity: _settings.tintOpacity,
+                        paperMultiply: sepiaOnPanels ? AppColors.sepiaBg : null,
+                        child: isContinuous
+                            ? MangaImageViewWebtoon(
+                                props: pageProps,
+                                itemScrollController: _itemScrollCtrl,
+                                itemPositionsListener: _itemPositionsListener,
+                              )
+                            : MangaImageViewPaged(
+                                props: pageProps,
+                                pageController: _pageCtrl,
+                                axis: axis,
+                                reverse: reverse,
+                                bookMode: _isBookModeActive,
+                              ),
+                      ),
+                    );
+                  },
                 ),
 
                 if (_showNavigationOverlay)
@@ -1611,22 +1624,28 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                             onChapterList: _showChapterList,
                           ),
                         ),
-                        ReaderBottomBar(
-                          pageListenable: _currentPageNotifier,
-                          totalPages: _pages.length,
-                          showNavigator: _settings.showPageNavigator,
-                          onPageChanged: _goToPage,
-                          onSettings: _showSettings,
-                          onCropToggle: _toggleCropBorders,
-                          onPreviousChapter: _navigateToPrevChapter,
-                          onNextChapter: _navigateToNextChapter,
-                          isVisible: showToolbar,
+                        ValueListenableBuilder<int>(
+                          valueListenable: _pageCount,
+                          builder: (_, totalPages, _) => ReaderBottomBar(
+                            pageListenable: _currentPageNotifier,
+                            totalPages: totalPages,
+                            showNavigator: _settings.showPageNavigator,
+                            onPageChanged: _goToPage,
+                            onSettings: _showSettings,
+                            onCropToggle: _toggleCropBorders,
+                            onPreviousChapter: _navigateToPrevChapter,
+                            onNextChapter: _navigateToNextChapter,
+                            isVisible: showToolbar,
+                          ),
                         ),
-                        PageIndicator(
-                          pageListenable: _currentPageNotifier,
-                          totalPages: _pages.length,
-                          isVisible: showToolbar,
-                          showPageNumbers: _settings.showPageNumber,
+                        ValueListenableBuilder<int>(
+                          valueListenable: _pageCount,
+                          builder: (_, totalPages, _) => PageIndicator(
+                            pageListenable: _currentPageNotifier,
+                            totalPages: totalPages,
+                            isVisible: showToolbar,
+                            showPageNumbers: _settings.showPageNumber,
+                          ),
                         ),
                       ],
                     ),
