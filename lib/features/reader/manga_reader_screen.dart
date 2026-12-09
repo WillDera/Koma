@@ -100,7 +100,15 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   final ValueNotifier<bool> _showToolbar = ValueNotifier<bool>(false);
   bool _showNavigationOverlay = false;
   bool _didShowNavigationOverlay = false;
-  bool _isBookmarked = false;
+
+  /// Bookmark flag for the current page. Notifier so only the app-bar
+  /// bookmark button rebuilds — not the whole reader — on each page change.
+  final ValueNotifier<bool> _isBookmarked = ValueNotifier<bool>(false);
+
+  /// Last (chapter, page) the bookmark DB was queried for. Scroll handlers
+  /// hit this on every page transition; skip the query when unchanged.
+  int? _bookmarkChapterId;
+  int? _bookmarkPageNumber;
   final List<TransformationController> _zoomCtrls = [];
   Timer? _saveTimer;
   Timer? _readingTimer;
@@ -203,6 +211,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     _pageCtrl.dispose();
     _currentPageNotifier.dispose();
     _showToolbar.dispose();
+    _isBookmarked.dispose();
     for (final c in _zoomCtrls) {
       c.dispose();
     }
@@ -855,7 +864,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
           _currentChapter = page.chapter;
         });
       }
-      _updateBookmarkState();
     }
 
     // ── Next-chapter preload trigger when near the end ──
@@ -889,7 +897,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
           _currentChapter = page.chapter;
         });
       }
-      _updateBookmarkState();
     }
 
     // ── Next-chapter preload trigger when near the end ──
@@ -1166,7 +1173,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     });
   }
 
-  Future<void> _updateBookmarkState() async {
+  Future<void> _updateBookmarkState({bool force = false}) async {
     if (widget.mangaId == null) return;
     if (_pages.isEmpty) return;
     final flatIndex = _currentPageNotifier.value;
@@ -1176,13 +1183,22 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     if (chapter == null) return;
 
     final pageNumber = page.mangaPage?.index ?? 0;
+    if (!force &&
+        _bookmarkChapterId == chapter.id &&
+        _bookmarkPageNumber == pageNumber) {
+      return;
+    }
+    _bookmarkChapterId = chapter.id;
+    _bookmarkPageNumber = pageNumber;
+
     final bookmarked = await ref
         .read(bookmarksProvider.notifier)
         .isBookmarked(widget.mangaId!, chapter.id, pageNumber);
 
-    if (mounted) {
-      setState(() => _isBookmarked = bookmarked);
-    }
+    // Discard stale responses if the user scrolled on while we queried.
+    if (!mounted) return;
+    if (_currentPageNotifier.value != flatIndex) return;
+    _isBookmarked.value = bookmarked;
   }
 
   Future<void> _toggleBookmark() async {
@@ -1203,7 +1219,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
           pageNumber: pageNumber,
         );
 
-    await _updateBookmarkState();
+    await _updateBookmarkState(force: true);
   }
 
   void _showChapterList() {
@@ -1577,20 +1593,23 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                                 ? const SizedBox.shrink()
                                 : ReaderTapZones(props: props),
                           ),
-                        ReaderAppBar(
-                          chapterName:
-                              _currentChapter?.name ?? widget.chapterName,
-                          isBookmarked: _isBookmarked,
-                          isVisible: showToolbar,
-                          onClose: () {
-                            _saveProgress().then((_) {
-                              if (context.mounted) {
-                                Navigator.of(context).pop();
-                              }
-                            });
-                          },
-                          onBookmarkToggle: _toggleBookmark,
-                          onChapterList: _showChapterList,
+                        ValueListenableBuilder<bool>(
+                          valueListenable: _isBookmarked,
+                          builder: (_, bookmarked, _) => ReaderAppBar(
+                            chapterName:
+                                _currentChapter?.name ?? widget.chapterName,
+                            isBookmarked: bookmarked,
+                            isVisible: showToolbar,
+                            onClose: () {
+                              _saveProgress().then((_) {
+                                if (context.mounted) {
+                                  Navigator.of(context).pop();
+                                }
+                              });
+                            },
+                            onBookmarkToggle: _toggleBookmark,
+                            onChapterList: _showChapterList,
+                          ),
                         ),
                         ReaderBottomBar(
                           pageListenable: _currentPageNotifier,
