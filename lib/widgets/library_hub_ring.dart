@@ -261,7 +261,10 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
       // Match library rails: only require the file when treating as local.
       if (hubCoverIsLocalFile(bookPath)) {
         if (hubLocalCoverExists(bookPath)) {
-          return FileImage(File(hubLocalCoverPath(bookPath)));
+          return ResizeImage(
+            FileImage(File(hubLocalCoverPath(bookPath))),
+            width: 600,
+          );
         }
       } else {
         return coverProvider(bookPath);
@@ -271,7 +274,7 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
     if (url == null || url.isEmpty) return null;
     if (hubCoverIsLocalFile(url)) {
       if (!hubLocalCoverExists(url)) return null;
-      return FileImage(File(hubLocalCoverPath(url)));
+      return ResizeImage(FileImage(File(hubLocalCoverPath(url))), width: 600);
     }
     return coverProvider(url);
   }
@@ -340,7 +343,10 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
       onVerticalDragStart: (_) {},
       onVerticalDragUpdate: (_) {},
       onVerticalDragEnd: (_) {},
-      child: Column(
+      // Isolate hub raster (orbit transforms, card shadows) from the
+      // library scroll layer so cover loads don't repaint the page.
+      child: RepaintBoundary(
+        child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -373,28 +379,30 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
         SizedBox(
           height: _cardH + 24,
           child: ClipRect(
-            child: Stack(
-              key: _orbitStackKey,
-              alignment: Alignment.center,
-              children: [
-                if (!_orbitSuppressed)
-                  for (final i in order)
-                    _orbitFace(
-                      face: faces[i],
-                      localAngle: _angle - i * _step,
-                      isFront: i == front,
-                      cover: _coverImage(faces[i].coverEntry),
-                      onTap: i == front
-                          ? () {
-                              if (_suppressCardTap) {
-                                _suppressCardTap = false;
-                                return;
+            child: RepaintBoundary(
+              child: Stack(
+                key: _orbitStackKey,
+                alignment: Alignment.center,
+                children: [
+                  if (!_orbitSuppressed)
+                    for (final i in order)
+                      _orbitFace(
+                        face: faces[i],
+                        localAngle: _angle - i * _step,
+                        isFront: i == front,
+                        cover: _coverImage(faces[i].coverEntry),
+                        onTap: i == front
+                            ? () {
+                                if (_suppressCardTap) {
+                                  _suppressCardTap = false;
+                                  return;
+                                }
+                                _onOpenCover(frontFace);
                               }
-                              _onOpenCover(frontFace);
-                            }
-                          : null,
-                    ),
-              ],
+                            : null,
+                      ),
+                ],
+              ),
             ),
           ),
         ),
@@ -435,6 +443,7 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
           ),
         ),
       ],
+        ),
       ),
     );
   }
@@ -478,18 +487,21 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
       card = IgnorePointer(child: card);
     }
 
-    return Transform.translate(
+    card = Transform.translate(
       offset: Offset(x, y),
       filterQuality: FilterQuality.low,
       child: Transform.scale(
         scale: scale,
         filterQuality: FilterQuality.low,
-        child: Opacity(
-          opacity: opacity.clamp(0.45, 1.0),
-          child: card,
-        ),
+        child: card,
       ),
     );
+    // Opacity forces a saveLayer — skip it for the front face (opacity 1).
+    final clamped = opacity.clamp(0.45, 1.0);
+    if (clamped < 0.999) {
+      card = Opacity(opacity: clamped, child: card);
+    }
+    return RepaintBoundary(child: card);
   }
 }
 
@@ -559,7 +571,9 @@ class _HubSectionCard extends StatelessWidget {
       height: height,
       child: Material(
         color: c.surface,
-        elevation: 6,
+        // elevation 6 re-rasterized the shadow every scroll frame; 2 keeps
+        // a soft lift at a fraction of the paint cost.
+        elevation: 2,
         shadowColor: Colors.black54,
         borderRadius: AppSpacing.brLg,
         clipBehavior: Clip.antiAlias,
@@ -944,7 +958,10 @@ class _HubExpandPageState extends ConsumerState<_HubExpandPage> {
     if (bookPath != null && bookPath.isNotEmpty) {
       if (hubCoverIsLocalFile(bookPath)) {
         if (hubLocalCoverExists(bookPath)) {
-          return FileImage(File(hubLocalCoverPath(bookPath)));
+          return ResizeImage(
+            FileImage(File(hubLocalCoverPath(bookPath))),
+            width: 600,
+          );
         }
       } else {
         return coverProvider(bookPath);
@@ -954,7 +971,7 @@ class _HubExpandPageState extends ConsumerState<_HubExpandPage> {
     if (url == null || url.isEmpty) return null;
     if (hubCoverIsLocalFile(url)) {
       if (!hubLocalCoverExists(url)) return null;
-      return FileImage(File(hubLocalCoverPath(url)));
+      return ResizeImage(FileImage(File(hubLocalCoverPath(url))), width: 600);
     }
     return coverProvider(url);
   }

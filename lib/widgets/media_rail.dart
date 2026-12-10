@@ -97,14 +97,16 @@ class MediaRail extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            height: height,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.zero,
-              itemCount: itemCount,
-              separatorBuilder: (_, _) => SizedBox(width: separatorWidth),
-              itemBuilder: itemBuilder,
+          RepaintBoundary(
+            child: SizedBox(
+              height: height,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.zero,
+                itemCount: itemCount,
+                separatorBuilder: (_, _) => SizedBox(width: separatorWidth),
+                itemBuilder: itemBuilder,
+              ),
             ),
           ),
         ],

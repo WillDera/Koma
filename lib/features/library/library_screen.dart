@@ -447,7 +447,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
           else
             SliverToBoxAdapter(child: _header(context, provider)),
           if (!viewingAll)
-            ..._libraryRailsSlivers(context, provider)
+            // Isolated Consumer: hub / enrichment / groupDisplay ticks rebuild
+            // only this sliver, not the whole library screen mid-scroll.
+            SliverToBoxAdapter(
+              child: _LibraryRailsSection(
+                provider: provider,
+                books: _visibleBooks(provider),
+                novels: _visibleNovels(provider),
+                mangas: _visibleMangas(provider),
+                groups: _uniqueVisibleGroups(provider),
+                mangaThumbnails: _mangaThumbnails,
+                bookCover: _bookCoverProvider,
+                mangaCover: _mangaCoverProvider,
+                groupCovers: (g) => _groupCovers(g, provider),
+                onViewAll: _openViewAll,
+                onOpenBook: (ctx, id) => openBookFromCollection(ctx, id),
+                onOpenManga: _openManga,
+                onOpenGroup: _openGroup,
+              ),
+            )
           else ...[
             SliverToBoxAdapter(
               child: MediaRailViewAllBar(
@@ -551,265 +569,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
     );
   }
 
-  List<Widget> _libraryRailsSlivers(
-    BuildContext context,
-    LibraryState provider,
-  ) {
-    final books = _visibleBooks(provider);
-    final novels = _visibleNovels(provider);
-    final mangas = _visibleMangas(provider);
-    final enrichment = ref.watch(metadataEnrichmentProvider);
-    final groups = [
-      ..._visibleBookGroups(provider),
-      ..._visibleNovelGroups(provider),
-      ..._visibleMangaGroups(provider),
-    ];
-    // Dedupe groups that contain both (same id).
-    final seen = <int>{};
-    final uniqueGroups = <LibraryGroupInfo>[];
-    for (final g in groups) {
-      if (seen.add(g.id)) uniqueGroups.add(g);
-    }
-
-    final slivers = <Widget>[];
-
-    final continueAsync = ref.watch(libraryHubContinueProvider);
-    final rankedAsync = ref.watch(libraryHubRankedProvider);
-    final exploreAsync = ref.watch(libraryHubExploreProvider);
-    final salt = hubCoverSalt();
-
-    // Shelf always from the same lists the rails use — never wait on the
-    // recommendation engine for covers / View more to work.
-    final shelfEntries = hubShelfFromLibrary(
-      books: provider.books,
-      mangas: provider.mangas,
-    );
-    final continueEntries = () {
-      final fromAsync = continueAsync.asData?.value;
-      if (fromAsync != null && fromAsync.isNotEmpty) return fromAsync;
-      final fromBooks = hubContinueFromBooks(provider.books);
-      if (fromBooks.isNotEmpty) return fromBooks;
-      // Soft fallback: recent shelf so Continue isn't dead with a full library.
-      return shelfEntries.take(8).toList(growable: false);
-    }();
-    final rankedEntries = rankedAsync.asData?.value;
-    final libraryEntries =
-        (rankedEntries != null && rankedEntries.isNotEmpty)
-            ? rankedEntries
-            : shelfEntries;
-    final exploreFace = exploreAsync.asData?.value ??
-        LibraryHubSnapshot.faceFor(
-          LibraryHubKind.exploration,
-          const [],
-          salt: salt,
-        );
-
-    if (shelfEntries.isNotEmpty ||
-        continueEntries.isNotEmpty ||
-        !exploreFace.isEmpty ||
-        continueAsync.isLoading ||
-        rankedAsync.isLoading ||
-        exploreAsync.isLoading) {
-      final snapshot = LibraryHubSnapshot(
-        faces: [
-          LibraryHubSnapshot.faceFor(
-            LibraryHubKind.continueReading,
-            continueEntries,
-            salt: salt,
-          ),
-          LibraryHubSnapshot.faceFor(
-            LibraryHubKind.libraryRecommended,
-            libraryEntries,
-            salt: salt,
-          ),
-          exploreFace,
-        ],
-      );
-      slivers.add(
-        SliverToBoxAdapter(
-          child: LibraryHubRing(
-            snapshot: snapshot,
-            mangaThumbnails: _mangaThumbnails,
-            minimalChrome: provider.minimalCards,
-            loading: (continueAsync.isLoading && continueAsync.asData == null) ||
-                (rankedAsync.isLoading && rankedAsync.asData == null),
-          ),
-        ),
-      );
-    }
-
-    if (books.isNotEmpty) {
-      final preview = books.take(12).toList();
-      slivers.add(
-        SliverToBoxAdapter(
-          child: MediaRail(
-            title: 'Books',
-            subtitle: '${books.length} titles',
-            onViewAll: () => _openViewAll(_LibrarySection.books),
-            itemCount: preview.length,
-            itemBuilder: (context, i) {
-              final item = preview[i];
-              final ext = item.fileExtension.trim();
-              final variant =
-                  CatalogCardLayout.gridVariant(provider.cardVariant);
-              return MediaRailCover(
-                child: StaggeredFadeScale(
-                  scope: 'library-books',
-                  index: i,
-                  child: CatalogCoverCard(
-                    minimalChrome: provider.minimalCards,
-                    title: item.title,
-                    subtitle: item.author,
-                    imageProvider: _bookCoverProvider(item),
-                    formatBadge: ext.isNotEmpty ? ext.toUpperCase() : null,
-                    variant: variant,
-                    enriching: enrichment.running &&
-                        enrichment.activeBookId == item.id,
-                    onTap: () => openBookFromCollection(context, item.id),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-    }
-
-    if (novels.isNotEmpty) {
-      final preview = novels.take(12).toList();
-      slivers.add(
-        SliverToBoxAdapter(
-          child: MediaRail(
-            title: 'Novels',
-            subtitle: '${novels.length} titles',
-            onViewAll: () => _openViewAll(_LibrarySection.novels),
-            itemCount: preview.length,
-            itemBuilder: (context, i) {
-              final manga = preview[i];
-              final variant =
-                  CatalogCardLayout.gridVariant(provider.cardVariant);
-              return MediaRailCover(
-                child: StaggeredFadeScale(
-                  scope: 'library-novels',
-                  index: i,
-                  child: CatalogCoverCard(
-                    minimalChrome: provider.minimalCards,
-                    title: manga.name,
-                    subtitle: manga.author,
-                    imageProvider: _mangaCoverProvider(manga),
-                    imageUrl: manga.imageUrl,
-                    formatBadge: 'Novel',
-                    variant: variant,
-                    newChapterCount: provider.newChapters[manga.id] ?? 0,
-                    showNewChapterBadge: true,
-                    onTap: () => _openManga(context, manga),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-    }
-
-    if (mangas.isNotEmpty) {
-      final preview = mangas.take(12).toList();
-      slivers.add(
-        SliverToBoxAdapter(
-          child: MediaRail(
-            title: 'Manga/Comics',
-            subtitle: '${mangas.length} titles',
-            onViewAll: () => _openViewAll(_LibrarySection.manga),
-            itemCount: preview.length,
-            itemBuilder: (context, i) {
-              final manga = preview[i];
-              final variant =
-                  CatalogCardLayout.gridVariant(provider.cardVariant);
-              return MediaRailCover(
-                child: StaggeredFadeScale(
-                  scope: 'library-manga',
-                  index: i,
-                  child: CatalogCoverCard(
-                    minimalChrome: provider.minimalCards,
-                    title: manga.name,
-                    subtitle: manga.author,
-                    imageProvider: _mangaCoverProvider(manga),
-                    imageUrl: manga.imageUrl,
-                    variant: variant,
-                    newChapterCount: provider.newChapters[manga.id] ?? 0,
-                    showNewChapterBadge: true,
-                    onTap: () => _openManga(context, manga),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-    }
-
-    if (uniqueGroups.isNotEmpty) {
-      final preview = uniqueGroups.take(10).toList();
-      final groupLabel =
-          uniqueGroups.length == 1 ? '1 group' : '${uniqueGroups.length} groups';
-      final groupDisplay =
-          ref.watch(groupDisplayProvider).value ??
-          const GroupDisplaySettings();
-      final stackVariant = switch (groupDisplay.mode) {
-        GroupDisplayMode.overlay => LibraryCardVariant.overlay,
-        GroupDisplayMode.coverOnly => LibraryCardVariant.coverOnly,
-      };
-      slivers.add(
-        SliverToBoxAdapter(
-          child: MediaRail(
-            title: 'Collections',
-            subtitle: groupLabel,
-            onViewAll: () => context.pushNamed(Routes.collections),
-            itemCount: preview.length,
-            separatorWidth: 22,
-            itemBuilder: (context, i) {
-              final g = preview[i];
-              final covers = _groupCovers(g, provider);
-              return MediaRailCover(
-                width: 128,
-                child: StaggeredFadeScale(
-                  scope: 'library-collections',
-                  index: i,
-                  child: LibraryGroupStackCard(
-                    groupId: g.id,
-                    name: g.name,
-                    memberCount: g.members.length,
-                    covers: covers,
-                    variant: stackVariant,
-                    minimalChrome: provider.minimalCards,
-                    showSourcePills: provider.showCardChrome,
-                    onTap: () => _openGroup(context, g),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-    }
-
-    if (slivers.isEmpty) {
-      slivers.add(
-        const SliverToBoxAdapter(
-          child: MediaRailEmptyHint(
-            message: 'Your library will show up here as rails once you add titles.',
-          ),
-        ),
-      );
-    }
-
-    return slivers;
-  }
-
   ImageProvider? _bookCoverProvider(Book book) {
     final path = book.coverPath;
     if (path != null && path.isNotEmpty && File(path).existsSync()) {
-      return FileImage(File(path));
+      return ResizeImage(FileImage(File(path)), width: 600);
     }
     return null;
   }
@@ -1232,6 +995,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
       if (q.isEmpty) return true;
       return g.name.toLowerCase().contains(q);
     }).toList();
+  }
+
+  /// Book + novel + manga groups, deduped (a group can hold both kinds).
+  List<LibraryGroupInfo> _uniqueVisibleGroups(LibraryState provider) {
+    final groups = [
+      ..._visibleBookGroups(provider),
+      ..._visibleNovelGroups(provider),
+      ..._visibleMangaGroups(provider),
+    ];
+    final seen = <int>{};
+    final unique = <LibraryGroupInfo>[];
+    for (final g in groups) {
+      if (seen.add(g.id)) unique.add(g);
+    }
+    return unique;
   }
 
   bool _groupHasNovels(LibraryGroupInfo g, LibraryState provider) {
@@ -2009,6 +1787,266 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
 
 enum _LibrarySection { books, novels, manga }
 
+/// Rails (hub + category shelves) in their own [Consumer] so enrichment,
+/// hub-async, and groupDisplay updates rebuild only this sliver — not the
+/// whole library screen mid-scroll.
+class _LibraryRailsSection extends ConsumerWidget {
+  const _LibraryRailsSection({
+    required this.provider,
+    required this.books,
+    required this.novels,
+    required this.mangas,
+    required this.groups,
+    required this.mangaThumbnails,
+    required this.bookCover,
+    required this.mangaCover,
+    required this.groupCovers,
+    required this.onViewAll,
+    required this.onOpenBook,
+    required this.onOpenManga,
+    required this.onOpenGroup,
+  });
+
+  final LibraryState provider;
+  final List<Book> books;
+  final List<Manga> novels;
+  final List<Manga> mangas;
+  final List<LibraryGroupInfo> groups;
+  final Map<int, String?> mangaThumbnails;
+  final ImageProvider? Function(Book) bookCover;
+  final ImageProvider? Function(Manga) mangaCover;
+  final List<GroupCoverSlot> Function(LibraryGroupInfo) groupCovers;
+  final void Function(_LibrarySection) onViewAll;
+  final void Function(BuildContext, int) onOpenBook;
+  final void Function(BuildContext, Manga) onOpenManga;
+  final void Function(BuildContext, LibraryGroupInfo) onOpenGroup;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enrichment = ref.watch(metadataEnrichmentProvider);
+    final continueAsync = ref.watch(libraryHubContinueProvider);
+    final rankedAsync = ref.watch(libraryHubRankedProvider);
+    final exploreAsync = ref.watch(libraryHubExploreProvider);
+    final groupDisplay =
+        ref.watch(groupDisplayProvider).value ?? const GroupDisplaySettings();
+
+    final children = <Widget>[];
+    final salt = hubCoverSalt();
+
+    // Shelf always from the same lists the rails use — never wait on the
+    // recommendation engine for covers / View more to work.
+    final shelfEntries = hubShelfFromLibrary(
+      books: provider.books,
+      mangas: provider.mangas,
+    );
+    final continueEntries = () {
+      final fromAsync = continueAsync.asData?.value;
+      if (fromAsync != null && fromAsync.isNotEmpty) return fromAsync;
+      final fromBooks = hubContinueFromBooks(provider.books);
+      if (fromBooks.isNotEmpty) return fromBooks;
+      // Soft fallback: recent shelf so Continue isn't dead with a full library.
+      return shelfEntries.take(8).toList(growable: false);
+    }();
+    final rankedEntries = rankedAsync.asData?.value;
+    final libraryEntries =
+        (rankedEntries != null && rankedEntries.isNotEmpty)
+            ? rankedEntries
+            : shelfEntries;
+    final exploreFace = exploreAsync.asData?.value ??
+        LibraryHubSnapshot.faceFor(
+          LibraryHubKind.exploration,
+          const [],
+          salt: salt,
+        );
+
+    if (shelfEntries.isNotEmpty ||
+        continueEntries.isNotEmpty ||
+        !exploreFace.isEmpty ||
+        continueAsync.isLoading ||
+        rankedAsync.isLoading ||
+        exploreAsync.isLoading) {
+      final snapshot = LibraryHubSnapshot(
+        faces: [
+          LibraryHubSnapshot.faceFor(
+            LibraryHubKind.continueReading,
+            continueEntries,
+            salt: salt,
+          ),
+          LibraryHubSnapshot.faceFor(
+            LibraryHubKind.libraryRecommended,
+            libraryEntries,
+            salt: salt,
+          ),
+          exploreFace,
+        ],
+      );
+      children.add(
+        LibraryHubRing(
+          snapshot: snapshot,
+          mangaThumbnails: mangaThumbnails,
+          minimalChrome: provider.minimalCards,
+          loading: (continueAsync.isLoading && continueAsync.asData == null) ||
+              (rankedAsync.isLoading && rankedAsync.asData == null),
+        ),
+      );
+    }
+
+    if (books.isNotEmpty) {
+      final preview = books.take(12).toList();
+      children.add(
+        MediaRail(
+          title: 'Books',
+          subtitle: '${books.length} titles',
+          onViewAll: () => onViewAll(_LibrarySection.books),
+          itemCount: preview.length,
+          itemBuilder: (context, i) {
+            final item = preview[i];
+            final ext = item.fileExtension.trim();
+            final variant = CatalogCardLayout.gridVariant(provider.cardVariant);
+            return MediaRailCover(
+              child: StaggeredFadeScale(
+                scope: 'library-books',
+                index: i,
+                child: CatalogCoverCard(
+                  minimalChrome: provider.minimalCards,
+                  title: item.title,
+                  subtitle: item.author,
+                  imageProvider: bookCover(item),
+                  formatBadge: ext.isNotEmpty ? ext.toUpperCase() : null,
+                  variant: variant,
+                  enriching: enrichment.running &&
+                      enrichment.activeBookId == item.id,
+                  onTap: () => onOpenBook(context, item.id),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    if (novels.isNotEmpty) {
+      final preview = novels.take(12).toList();
+      children.add(
+        MediaRail(
+          title: 'Novels',
+          subtitle: '${novels.length} titles',
+          onViewAll: () => onViewAll(_LibrarySection.novels),
+          itemCount: preview.length,
+          itemBuilder: (context, i) {
+            final manga = preview[i];
+            final variant = CatalogCardLayout.gridVariant(provider.cardVariant);
+            return MediaRailCover(
+              child: StaggeredFadeScale(
+                scope: 'library-novels',
+                index: i,
+                child: CatalogCoverCard(
+                  minimalChrome: provider.minimalCards,
+                  title: manga.name,
+                  subtitle: manga.author,
+                  imageProvider: mangaCover(manga),
+                  imageUrl: manga.imageUrl,
+                  formatBadge: 'Novel',
+                  variant: variant,
+                  newChapterCount: provider.newChapters[manga.id] ?? 0,
+                  showNewChapterBadge: true,
+                  onTap: () => onOpenManga(context, manga),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    if (mangas.isNotEmpty) {
+      final preview = mangas.take(12).toList();
+      children.add(
+        MediaRail(
+          title: 'Manga/Comics',
+          subtitle: '${mangas.length} titles',
+          onViewAll: () => onViewAll(_LibrarySection.manga),
+          itemCount: preview.length,
+          itemBuilder: (context, i) {
+            final manga = preview[i];
+            final variant = CatalogCardLayout.gridVariant(provider.cardVariant);
+            return MediaRailCover(
+              child: StaggeredFadeScale(
+                scope: 'library-manga',
+                index: i,
+                child: CatalogCoverCard(
+                  minimalChrome: provider.minimalCards,
+                  title: manga.name,
+                  subtitle: manga.author,
+                  imageProvider: mangaCover(manga),
+                  imageUrl: manga.imageUrl,
+                  variant: variant,
+                  newChapterCount: provider.newChapters[manga.id] ?? 0,
+                  showNewChapterBadge: true,
+                  onTap: () => onOpenManga(context, manga),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    if (groups.isNotEmpty) {
+      final preview = groups.take(10).toList();
+      final groupLabel =
+          groups.length == 1 ? '1 group' : '${groups.length} groups';
+      final stackVariant = switch (groupDisplay.mode) {
+        GroupDisplayMode.overlay => LibraryCardVariant.overlay,
+        GroupDisplayMode.coverOnly => LibraryCardVariant.coverOnly,
+      };
+      children.add(
+        MediaRail(
+          title: 'Collections',
+          subtitle: groupLabel,
+          onViewAll: () => context.pushNamed(Routes.collections),
+          itemCount: preview.length,
+          separatorWidth: 22,
+          itemBuilder: (context, i) {
+            final g = preview[i];
+            final covers = groupCovers(g);
+            return MediaRailCover(
+              width: 128,
+              child: StaggeredFadeScale(
+                scope: 'library-collections',
+                index: i,
+                child: LibraryGroupStackCard(
+                  groupId: g.id,
+                  name: g.name,
+                  memberCount: g.members.length,
+                  covers: covers,
+                  variant: stackVariant,
+                  minimalChrome: provider.minimalCards,
+                  showSourcePills: provider.showCardChrome,
+                  onTap: () => onOpenGroup(context, g),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    if (children.isEmpty) {
+      children.add(
+        const MediaRailEmptyHint(
+          message: 'Your library will show up here as rails once you add titles.',
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+  }
+}
+
 String _libraryHomeSubtitle(LibraryState provider) {
   final parts = <String>[
     '${provider.books.length} books',
@@ -2636,7 +2674,7 @@ class _BookShelf extends StatelessWidget {
             memberKey: m.memberKey,
             readingOrder: m.readingOrder,
             image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? FileImage(File(path))
+                ? ResizeImage(FileImage(File(path)), width: 600)
                 : null,
             badge: ext.isNotEmpty ? ext.toUpperCase() : null,
           ),
@@ -2826,7 +2864,7 @@ class _MangaShelf extends StatelessWidget {
             memberKey: m.memberKey,
             readingOrder: m.readingOrder,
             image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? FileImage(File(path))
+                ? ResizeImage(FileImage(File(path)), width: 600)
                 : null,
             badge: ext.isNotEmpty ? ext.toUpperCase() : null,
           ),

@@ -52,11 +52,11 @@ ImageProvider? mangaCoverProvider(
 }) {
   final custom = manga.customCoverPath?.trim();
   if (custom != null && custom.isNotEmpty && File(custom).existsSync()) {
-    return FileImage(File(custom));
+    return ResizeImage(FileImage(File(custom)), width: 600);
   }
   final thumb = localThumbPath?.trim();
   if (thumb != null && thumb.isNotEmpty && File(thumb).existsSync()) {
-    return FileImage(File(thumb));
+    return ResizeImage(FileImage(File(thumb)), width: 600);
   }
   final url = manga.imageUrl?.trim();
   if (url == null || url.isEmpty) return null;

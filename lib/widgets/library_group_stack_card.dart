@@ -79,6 +79,19 @@ class LibraryGroupStackCard extends StatelessWidget {
     final count = memberCount > 0 ? memberCount : covers.length;
     final frontBadge = _frontBadge(visible);
 
+    // Multi-cover collage + shadow text repaint as a unit while scrolling.
+    return RepaintBoundary(
+      child: _buildBody(context, c, visible, count, frontBadge),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    KomaColors c,
+    List<GroupCoverSlot> visible,
+    int count,
+    String? frontBadge,
+  ) {
     if (_isList) {
       return AnimatedPress(
         onTap: onTap,

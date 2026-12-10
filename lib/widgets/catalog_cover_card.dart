@@ -86,10 +86,13 @@ class CatalogCoverCard extends StatelessWidget {
     }
   }
 
-  Widget _coverImage(KomaColors c) {
+  Widget _coverImage(BuildContext context, KomaColors c) {
     if (imageProvider != null) {
+      // Call sites often pass a bare FileImage; decode near display size so
+      // rail/grid cells don't pin full-res bitmaps during scroll.
+      final dpr = MediaQuery.devicePixelRatioOf(context);
       return Image(
-        image: imageProvider!,
+        image: ResizeImage(imageProvider!, width: (240 * dpr).round()),
         width: double.infinity,
         fit: BoxFit.cover,
         filterQuality: FilterQuality.low,
@@ -242,7 +245,7 @@ class CatalogCoverCard extends StatelessWidget {
               children: [
                 ClipRRect(
                   borderRadius: AppSpacing.brMd,
-                  child: _coverImage(c),
+                  child: _coverImage(context, c),
                 ),
                 if (chip != null) Positioned(top: 6, left: 6, child: chip),
                 if (heart != null && !_showNewBadge)
@@ -328,7 +331,7 @@ class CatalogCoverCard extends StatelessWidget {
               children: [
                 ClipRRect(
                   borderRadius: AppSpacing.brSm,
-                  child: _coverImage(c),
+                  child: _coverImage(context, c),
                 ),
                 if (chip != null) Positioned(top: 4, left: 4, child: chip),
                 if (heart != null && !_showNewBadge)
@@ -403,7 +406,7 @@ class CatalogCoverCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _coverImage(c),
+            _coverImage(context, c),
             if (showTitle)
               const DecoratedBox(
                 decoration: BoxDecoration(
@@ -507,7 +510,7 @@ class CatalogCoverCard extends StatelessWidget {
                   height: 64,
                   child: ClipRRect(
                     borderRadius: const BorderRadius.all(Radius.circular(3)),
-                    child: _coverImage(c),
+                    child: _coverImage(context, c),
                   ),
                 ),
                 if (chip != null) Positioned(top: 2, left: 2, child: chip),
