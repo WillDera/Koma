@@ -42,11 +42,20 @@ class ReaderPageImage extends StatelessWidget {
     final localPath = page.localPath;
 
     if (webtoon) {
+      // Decode at display width, not source width. Long-strip sources often
+      // ship retina/wide bitmaps; pinning full-res frames in the 64 MiB
+      // ImageCache makes scrolling a chapter progressively hitchier. Height
+      // scales with aspect ratio (no upscaling — ResizeImage default).
+      final decodeWidth =
+          (MediaQuery.sizeOf(context).width *
+                  MediaQuery.devicePixelRatioOf(context))
+              .round();
+
       // Prefer on-disk pages (downloaded chapters) — must check before the
       // empty-URL guard so offline reading does not render as broken.
       if (localPath != null && localPath.isNotEmpty) {
         return Image(
-          image: FileImage(File(localPath)),
+          image: ResizeImage(FileImage(File(localPath)), width: decodeWidth),
           key: ValueKey('p${page.chapter?.id ?? 0}-${page.index}-local'),
           fit: BoxFit.contain,
           width: double.infinity,
@@ -55,12 +64,15 @@ class ReaderPageImage extends StatelessWidget {
       }
       if (imgUrl.isEmpty) return _brokenBox();
       return Image(
-        image: CustomExtendedNetworkImageProvider(
-          imgUrl,
-          headers: page.headers,
-          cacheMaxAge: const Duration(days: 7),
-          imageCacheFolderName: 'cacheimagemanga',
-          showCloudFlareError: true,
+        image: ResizeImage(
+          CustomExtendedNetworkImageProvider(
+            imgUrl,
+            headers: page.headers,
+            cacheMaxAge: const Duration(days: 7),
+            imageCacheFolderName: 'cacheimagemanga',
+            showCloudFlareError: true,
+          ),
+          width: decodeWidth,
         ),
         key: ValueKey('p${page.chapter?.id ?? 0}-${page.index}'),
         fit: BoxFit.contain,

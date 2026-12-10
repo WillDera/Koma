@@ -40,7 +40,12 @@ class MangaImageViewWebtoon extends StatelessWidget {
       itemPositionsListener: itemPositionsListener,
       scrollDirection: Axis.vertical,
       itemCount: pages.length + 1, // +1 for bottom spacer
-      minCacheExtent: 1200,
+      // Bound how many off-screen strips stay mounted. Each live page pins a
+      // decoded bitmap in ImageCache (live images resist LRU eviction), so a
+      // deep cache extent lets a long chapter accumulate memory as you scroll.
+      // 600 ≈ 1–2 screen heights of prefetch — enough for seamless flings
+      // without holding a dozen strips alive.
+      minCacheExtent: 600,
       itemBuilder: (context, index) {
         if (index >= pages.length) {
           return const SizedBox(height: 200); // bottom spacer
