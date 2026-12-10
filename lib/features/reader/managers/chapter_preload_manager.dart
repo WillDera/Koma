@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../../../core/models/manga_chapter.dart';
 import '../models/page_data.dart';
 
-/// Manages the flat page list and memory-bounded chapter caching for the
-/// manga reader — directly ported from mangayomi's ChapterPreloadManager.
+/// Manages the flat page list for the manga reader — directly ported from
+/// mangayomi's ChapterPreloadManager.
 ///
 /// All pages from all loaded chapters live in a single [_pages] list.
 /// Transition pages ("End of Chapter" separators) are inserted between
@@ -15,9 +15,6 @@ class ChapterPreloadManager {
 
   /// Set of chapter IDs currently in memory.
   final Set<int> _loadedChapterIds = {};
-
-  /// Queue of chapter IDs in order of loading (for LRU eviction).
-  final Queue<int> _chapterLoadOrder = Queue();
 
   /// Separate flags to allow concurrent prev/next preloading.
   bool _isPreloadingNext = false;
@@ -39,9 +36,6 @@ class ChapterPreloadManager {
   /// Gets the current number of pages.
   int get pageCount => _pages.length;
 
-  /// Gets the loaded chapter count.
-  int get loadedChapterCount => _loadedChapterIds.length;
-
   /// Whether a previous chapter preload is in progress.
   bool get isPreloadingPrev => _isPreloadingPrev;
 
@@ -58,7 +52,6 @@ class ChapterPreloadManager {
   void initialize(List<PageData> initialPages) {
     _pages.clear();
     _loadedChapterIds.clear();
-    _chapterLoadOrder.clear();
 
     _pages.addAll(initialPages);
 
@@ -67,7 +60,6 @@ class ChapterPreloadManager {
       final chapter = initialPages.first.chapter;
       if (chapter != null) {
         _loadedChapterIds.add(chapter.id);
-        _chapterLoadOrder.add(chapter.id);
       }
     }
 
@@ -164,7 +156,6 @@ class ChapterPreloadManager {
 
       // Track the new chapter
       _loadedChapterIds.add(chapterId);
-      _chapterLoadOrder.add(chapterId);
 
       // Notify listeners
       onPagesUpdated?.call();
@@ -262,7 +253,6 @@ class ChapterPreloadManager {
 
       // Track the new chapter
       _loadedChapterIds.add(chapterId);
-      _chapterLoadOrder.addFirst(chapterId);
 
       // Notify listeners
       onPagesUpdated?.call();
@@ -307,64 +297,6 @@ class ChapterPreloadManager {
     return true;
   }
 
-  /// Evicts old chapters' cached data when the loaded chapters exceed the
-  /// threshold (keeps current + 1 each side).
-  void evictOldChapters(MangaChapter currentChapter) {
-    final currentId = currentChapter.id;
-
-    // Build ordered list of chapter IDs from pages
-    final loadedIdsInOrder = <int>[];
-    final seen = <int>{};
-    for (final page in _pages) {
-      if (page.isTransitionPage || page.chapter == null) continue;
-      final id = page.chapter!.id;
-      if (seen.add(id)) {
-        loadedIdsInOrder.add(id);
-      }
-    }
-
-    final currentIndex = loadedIdsInOrder.indexOf(currentId);
-    if (currentIndex == -1) return;
-
-    final idsToKeep = <int>{currentId};
-    if (currentIndex - 1 >= 0) {
-      idsToKeep.add(loadedIdsInOrder[currentIndex - 1]);
-    }
-    if (currentIndex + 1 < loadedIdsInOrder.length) {
-      idsToKeep.add(loadedIdsInOrder[currentIndex + 1]);
-    }
-
-    final idsToEvict = _loadedChapterIds.difference(idsToKeep);
-    if (idsToEvict.isEmpty) return;
-
-    // Single linear pass over pages to evict old chapters
-    for (int i = 0; i < _pages.length; i++) {
-      final page = _pages[i];
-      if (page.isTransitionPage || page.chapter == null) continue;
-      if (idsToEvict.contains(page.chapter!.id)) {
-        if (kDebugMode) {
-          debugPrint(
-            '[ChapterPreload] Evicting chapter page index $i for ${page.chapter!.id}',
-          );
-        }
-        // Clear cached local path
-        page.localPath = null;
-      }
-    }
-
-    _loadedChapterIds.removeAll(idsToEvict);
-    _chapterLoadOrder.removeWhere((id) => idsToEvict.contains(id));
-  }
-
-  /// Marks a chapter as loaded again (used after reloading evicted pages).
-  void markChapterAsLoaded(MangaChapter chapter) {
-    final chapterId = chapter.id;
-    _loadedChapterIds.add(chapterId);
-    if (!_chapterLoadOrder.contains(chapterId)) {
-      _chapterLoadOrder.add(chapterId);
-    }
-  }
-
   /// Disposes of all resources.
   void dispose() {
     _disposed = true;
@@ -372,7 +304,6 @@ class ChapterPreloadManager {
     _isPreloadingPrev = false;
     _pages.clear();
     _loadedChapterIds.clear();
-    _chapterLoadOrder.clear();
     onPagesUpdated = null;
 
     if (kDebugMode) {
