@@ -237,9 +237,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   @override
   Widget build(BuildContext context) {
     final provider = ref.watch(libraryProvider);
+    // Simple mode has no view-all shelves — force home and skip back intercept.
+    if (provider.isSimpleDisplay && _viewAllSection != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _viewAllSection != null) _backToRails();
+      });
+    }
     // View-all is in-tab UI (not a route). MainShell allows Library root to
     // exit the app — claim the shell interceptor so back returns to rails.
-    final interceptBack = _viewAllSection != null;
+    final interceptBack =
+        !provider.isSimpleDisplay && _viewAllSection != null;
     final claimed = ref.read(shellBackInterceptorProvider);
     if (claimed != interceptBack) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -420,6 +427,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   }
 
   Widget _combined(BuildContext context, LibraryState provider) {
+    // Simple mode: one vertical list of every title — no rails, no view-all.
+    if (provider.isSimpleDisplay) return _simpleBody(context, provider);
     final viewingAll = _viewAllSection != null;
     return RefreshIndicator(
       color: context.colors.accent,
@@ -461,7 +470,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
                 mangaCover: _mangaCoverProvider,
                 groupCovers: (g) => _groupCovers(g, provider),
                 onViewAll: _openViewAll,
-                onOpenBook: (ctx, id) => openBookFromCollection(ctx, id),
+                onOpenBook: _openBook,
                 onOpenManga: _openManga,
                 onOpenGroup: _openGroup,
               ),
@@ -498,7 +507,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
                 showSourcePills: provider.showCardChrome,
                 enrichingBookId:
                     ref.watch(metadataEnrichmentProvider).activeBookId,
-                onOpen: (id) => openBookFromCollection(context, id),
+                onOpen: (id) => _openBook(context, id),
                 onBookLongPress: _showBookActions,
                 onOpenGroup: (g) => _openGroup(context, g),
                 emptyWhenNoNovels: true,
@@ -567,6 +576,159 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
         ],
       ),
     );
+  }
+
+  /// Simple mode: every title in one vertical grid/list (no rails/groups).
+  Widget _simpleBody(BuildContext context, LibraryState provider) {
+    final items = _simpleItems(provider);
+    return RefreshIndicator(
+      color: context.colors.accent,
+      backgroundColor: context.colors.surface,
+      onRefresh: () async {
+        await _scanLocalCbzQuietly();
+        await ref.read(libraryProvider.notifier).loadBooks();
+        await _loadContinue();
+        await _loadThumbnails();
+      },
+      child: CustomScrollView(
+        controller: _scrollCtrl,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          const SliverToBoxAdapter(child: OneHandSpacer()),
+          if (provider.selectionMode)
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _PinnedSelectionHeaderDelegate(
+                background: context.colors.bg,
+                border: context.colors.border,
+                child: _header(context, provider),
+              ),
+            )
+          else
+            SliverToBoxAdapter(child: _header(context, provider)),
+          if (items.isEmpty)
+            const SliverToBoxAdapter(
+              child: SizedBox(
+                height: 280,
+                child: EmptyState(
+                  icon: AppIcons.search,
+                  emoji: '🔎',
+                  title: 'No titles found',
+                  subtitle: 'Try another title, author, source, or tag.',
+                ),
+              ),
+            )
+          else
+            _SimpleLibraryShelf(
+              items: items,
+              provider: provider,
+              notifier: ref.read(libraryProvider.notifier),
+              mangaThumbnails: _mangaThumbnails,
+              bookCover: _bookCoverProvider,
+              mangaCover: _mangaCoverProvider,
+              enrichingBookId:
+                  ref.watch(metadataEnrichmentProvider).activeBookId,
+              onOpenBook: _openBook,
+              onOpenManga: _openManga,
+              onBookLongPress: _showBookActions,
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+        ],
+      ),
+    );
+  }
+
+  /// Merged, filtered, sorted list for simple mode:
+  /// type priority → sort → MRU pins on top.
+  /// Grouped titles stay visible — simple mode has no Collections rail.
+  List<_SimpleLibraryItem> _simpleItems(LibraryState provider) {
+    // One search field drives every type in simple mode.
+    final query = _bookSearchCtrl.text.trim().toLowerCase();
+    final typePriority = provider.typePriority;
+    final mruIndex = <String, int>{
+      for (var i = 0; i < provider.simpleMruKeys.length; i++)
+        provider.simpleMruKeys[i]: i,
+    };
+
+    final books = <_SimpleLibraryItem>[];
+    for (final book in provider.books) {
+      if (query.isNotEmpty) {
+        final haystack = [
+          book.title,
+          book.author ?? '',
+          book.genre,
+          book.fileExtension,
+        ].join(' ').toLowerCase();
+        if (!haystack.contains(query)) continue;
+      }
+      if (!_filters.entries.every(
+        (entry) => _matchesFilter(entry.value, _bookMatches(book, entry.key)),
+      )) {
+        continue;
+      }
+      books.add(_SimpleLibraryItem.book(book));
+    }
+
+    final mangaLike = <_SimpleLibraryItem>[];
+    for (final manga in provider.mangas) {
+      final isNovel = provider.isNovelManga(manga);
+      if (query.isNotEmpty) {
+        final haystack = [
+          manga.name,
+          manga.author ?? '',
+          manga.artist ?? '',
+          manga.sourceId,
+          provider.extensionNames[manga.sourceId] ?? '',
+          ...manga.genres,
+          ...manga.alternateTitles,
+        ].join(' ').toLowerCase();
+        if (!haystack.contains(query)) continue;
+      }
+      if (_selectedCategoryId != null &&
+          !manga.categoryIds.contains(_selectedCategoryId)) {
+        continue;
+      }
+      if (!_filters.entries.every(
+        (entry) => _matchesFilter(
+          entry.value,
+          _mangaMatches(provider, manga, entry.key),
+        ),
+      )) {
+        continue;
+      }
+      mangaLike.add(_SimpleLibraryItem.manga(manga, isNovel: isNovel));
+    }
+
+    int typeRank(_SimpleLibraryItem a) => switch (typePriority) {
+      LibraryTypePriority.none => 0,
+      LibraryTypePriority.ebooks => a.isBook ? 0 : 1,
+      LibraryTypePriority.manga => a.isBook || a.isNovel ? 1 : 0,
+      LibraryTypePriority.novels => a.isNovel ? 0 : 1,
+    };
+
+    int sortRank(_SimpleLibraryItem a, _SimpleLibraryItem b) =>
+        switch (_sort) {
+          _LibrarySort.alphabetical => a.sortTitle.compareTo(b.sortTitle),
+          _LibrarySort.author =>
+            (a.sortAuthor).compareTo(b.sortAuthor),
+          _LibrarySort.progress => b.progressValue.compareTo(a.progressValue),
+        };
+
+    final all = [...books, ...mangaLike];
+    all.sort((a, b) {
+      // Recently opened always pin to the top (newest first).
+      final ma = mruIndex[a.memberKey];
+      final mb = mruIndex[b.memberKey];
+      if (ma != null || mb != null) {
+        if (ma == null) return 1;
+        if (mb == null) return -1;
+        return ma.compareTo(mb);
+      }
+      final tr = typeRank(a).compareTo(typeRank(b));
+      if (tr != 0) return tr;
+      return sortRank(a, b);
+    });
+    return all;
   }
 
   ImageProvider? _bookCoverProvider(Book book) {
@@ -782,13 +944,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   void _showFilterSheet() {
     final filters = Map<_LibraryFilter, _FilterMode>.from(_filters);
     var selectedSort = _sort;
+    var selectedTypePriority = ref.read(libraryProvider).typePriority;
     var showSourcePills = ref.read(libraryProvider).showSourcePills;
     var selectedCategoryId = _selectedCategoryId;
     final categories = ref.read(libraryProvider).categories;
-    final queryCtrl = switch (_section) {
-      _LibrarySection.manga => _mangaSearchCtrl,
-      _LibrarySection.books || _LibrarySection.novels => _bookSearchCtrl,
-    };
+    final simple = ref.read(libraryProvider).isSimpleDisplay;
+    // Simple mode merges every type into one list — search all with one field.
+    final queryCtrl = simple ||
+            _section == _LibrarySection.books ||
+            _section == _LibrarySection.novels
+        ? _bookSearchCtrl
+        : _mangaSearchCtrl;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -798,14 +964,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
         builder: (context, setSheetState) => _LibraryFilterSheet(
           filters: filters,
           sort: selectedSort,
+          typePriority: selectedTypePriority,
+          showTypePriority: simple,
           showSourcePills: showSourcePills,
           queryController: queryCtrl,
-          queryHint: switch (_section) {
-            _LibrarySection.books => 'Filter books',
-            _LibrarySection.novels => 'Filter novels',
-            _LibrarySection.manga => 'Filter manga',
-          },
-          categories: _section == _LibrarySection.manga ? categories : const [],
+          queryHint: simple
+              ? 'Filter library'
+              : switch (_section) {
+                  _LibrarySection.books => 'Filter books',
+                  _LibrarySection.novels => 'Filter novels',
+                  _LibrarySection.manga => 'Filter manga',
+                },
+          categories: simple || _section == _LibrarySection.manga
+              ? categories
+              : const [],
           selectedCategoryId: selectedCategoryId,
           onCategoryChanged: (id) {
             setSheetState(() => selectedCategoryId = id);
@@ -824,6 +996,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
           onSortChanged: (sort) {
             setSheetState(() => selectedSort = sort);
             setState(() => _sort = sort);
+          },
+          onTypePriorityChanged: (priority) {
+            setSheetState(() => selectedTypePriority = priority);
+            ref.read(libraryProvider.notifier).setTypePriority(priority);
           },
           onShowSourcePillsChanged: (value) {
             setSheetState(() => showSourcePills = value);
@@ -1238,7 +1414,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
       ref: ref,
       group: group,
       mangaThumbnails: _mangaThumbnails,
-      onOpenBook: (book) => openBookFromCollection(context, book.id),
+      onOpenBook: (book) => _openBook(context, book.id),
       onOpenManga: (manga) => _openManga(context, manga),
     );
   }
@@ -1769,7 +1945,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
     }
   }
 
+  void _openBook(BuildContext context, int bookId) {
+    ref.read(libraryProvider.notifier).noteOpened('b:$bookId');
+    openBookFromCollection(context, bookId);
+  }
+
   void _openManga(BuildContext context, Manga manga) {
+    ref.read(libraryProvider.notifier).noteOpened('m:${manga.id}');
     context.pushNamed(
       Routes.mangaDetail,
       extra:
@@ -1781,6 +1963,158 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
                 memo: manga.memo,
               )
               as MangaDetailArgs,
+    );
+  }
+}
+
+/// One row/cell in the simple library list.
+class _SimpleLibraryItem {
+  const _SimpleLibraryItem.book(this.book)
+    : manga = null,
+      isNovel = false;
+
+  const _SimpleLibraryItem.manga(this.manga, {required this.isNovel})
+    : book = null;
+
+  final Book? book;
+  final Manga? manga;
+  final bool isNovel;
+
+  bool get isBook => book != null;
+
+  String get memberKey => isBook ? 'b:${book!.id}' : 'm:${manga!.id}';
+
+  String get sortTitle =>
+      isBook ? book!.title.toLowerCase() : manga!.name.toLowerCase();
+
+  String get sortAuthor {
+    if (isBook) return (book!.author ?? '').toLowerCase();
+    return (manga!.author ?? manga!.artist ?? '').toLowerCase();
+  }
+
+  double get progressValue =>
+      isBook ? book!.progress : manga!.readingStatus.toDouble();
+}
+
+/// Vertical grid/list of mixed books + manga + novels for simple mode.
+class _SimpleLibraryShelf extends StatelessWidget {
+  const _SimpleLibraryShelf({
+    required this.items,
+    required this.provider,
+    required this.notifier,
+    required this.mangaThumbnails,
+    required this.bookCover,
+    required this.mangaCover,
+    required this.onOpenBook,
+    required this.onOpenManga,
+    required this.onBookLongPress,
+    this.enrichingBookId,
+  });
+
+  final List<_SimpleLibraryItem> items;
+  final LibraryState provider;
+  final LibraryNotifier notifier;
+  final Map<int, String?> mangaThumbnails;
+  final ImageProvider? Function(Book) bookCover;
+  final ImageProvider? Function(Manga) mangaCover;
+  final void Function(BuildContext, int) onOpenBook;
+  final void Function(BuildContext, Manga) onOpenManga;
+  final ValueChanged<Book> onBookLongPress;
+  final int? enrichingBookId;
+
+  @override
+  Widget build(BuildContext context) {
+    final variant = provider.cardVariant;
+    if (variant == LibraryCardVariant.list) {
+      return SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        sliver: SliverList(
+          delegate: SliverChildBuilderDelegate((ctx, index) {
+            if (index.isOdd) return const SizedBox(height: 8);
+            final i = index ~/ 2;
+            return StaggeredFadeScale(
+              scope: 'library-simple-shelf',
+              index: i,
+              child: _tile(ctx, i, LibraryCardVariant.list),
+            );
+          }, childCount: items.length * 2 - 1),
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: CatalogCardLayout.paddingFor(variant),
+      sliver: SliverGrid(
+        gridDelegate: CatalogCardLayout.gridDelegate(
+          columns: provider.gridColumns,
+          variant: variant,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (ctx, i) => StaggeredFadeScale(
+            scope: 'library-simple-shelf',
+            index: i,
+            child: _tile(ctx, i, variant),
+          ),
+          childCount: items.length,
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, int i, LibraryCardVariant variant) {
+    final item = items[i];
+    if (item.isBook) {
+      final book = item.book!;
+      return LibraryBookCard(
+        book: book,
+        variant: variant,
+        selected: provider.selectedIds.contains('b:${book.id}'),
+        selectionMode: provider.selectionMode,
+        showSourcePills: provider.showCardChrome,
+        minimalChrome: provider.minimalCards,
+        enriching: enrichingBookId == book.id,
+        onTap: () => provider.selectionMode
+            ? notifier.toggleSelection('b:${book.id}')
+            : onOpenBook(context, book.id),
+        onLongPress: () => provider.selectionMode
+            ? notifier.toggleSelection('b:${book.id}')
+            : onBookLongPress(book),
+      );
+    }
+    final manga = item.manga!;
+    if (variant == LibraryCardVariant.list) {
+      return _MangaLibraryRow(
+        manga: manga,
+        newChapterCount: provider.newChapters[manga.id] ?? 0,
+        localImagePath: mangaThumbnails[manga.id],
+        selected: provider.selectedIds.contains('m:${manga.id}'),
+        selectionMode: provider.selectionMode,
+        extensionName:
+            provider.extensionNames[manga.sourceId] ?? manga.sourceId,
+        showSourcePills: provider.showCardChrome,
+        onTap: () => provider.selectionMode
+            ? notifier.toggleSelection('m:${manga.id}')
+            : onOpenManga(context, manga),
+        onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
+      );
+    }
+    return _MangaLibraryCard(
+      manga: manga,
+      newChapterCount: provider.newChapters[manga.id] ?? 0,
+      localImagePath: mangaThumbnails[manga.id],
+      selected: provider.selectedIds.contains('m:${manga.id}'),
+      selectionMode: provider.selectionMode,
+      extensionName:
+          provider.extensionNames[manga.sourceId] ?? manga.sourceId,
+      showSourcePills: provider.showCardChrome,
+      showUnreadBadge: true,
+      showContinueButton: provider.showContinueButton,
+      formatBadge: item.isNovel && !provider.minimalCards ? 'Novel' : null,
+      variant: variant,
+      onContinue: () => onOpenManga(context, manga),
+      onTap: () => provider.selectionMode
+          ? notifier.toggleSelection('m:${manga.id}')
+          : onOpenManga(context, manga),
+      onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
     );
   }
 }
@@ -2173,6 +2507,8 @@ class _CreateGroupNameDialogState extends State<_CreateGroupNameDialog> {
 class _LibraryFilterSheet extends StatelessWidget {
   final Map<_LibraryFilter, _FilterMode> filters;
   final _LibrarySort sort;
+  final LibraryTypePriority typePriority;
+  final bool showTypePriority;
   final bool showSourcePills;
   final TextEditingController queryController;
   final String queryHint;
@@ -2182,11 +2518,14 @@ class _LibraryFilterSheet extends StatelessWidget {
   final ValueChanged<String> onQueryChanged;
   final ValueChanged<_LibraryFilter> onFilterChanged;
   final ValueChanged<_LibrarySort> onSortChanged;
+  final ValueChanged<LibraryTypePriority> onTypePriorityChanged;
   final ValueChanged<bool> onShowSourcePillsChanged;
 
   const _LibraryFilterSheet({
     required this.filters,
     required this.sort,
+    required this.typePriority,
+    required this.showTypePriority,
     required this.showSourcePills,
     required this.queryController,
     required this.queryHint,
@@ -2196,6 +2535,7 @@ class _LibraryFilterSheet extends StatelessWidget {
     required this.onQueryChanged,
     required this.onFilterChanged,
     required this.onSortChanged,
+    required this.onTypePriorityChanged,
     required this.onShowSourcePillsChanged,
   });
 
@@ -2380,6 +2720,45 @@ class _LibraryFilterSheet extends StatelessWidget {
               selected: sort == _LibrarySort.progress,
               onTap: () => onSortChanged(_LibrarySort.progress),
             ),
+            if (showTypePriority) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Divider(color: c.border, height: 1),
+              ),
+              Text(
+                'Type order',
+                style: TextStyle(
+                  color: c.textTertiary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              _SortOption(
+                icon: Icons.merge_type_rounded,
+                label: 'Mixed (sort only)',
+                selected: typePriority == LibraryTypePriority.none,
+                onTap: () => onTypePriorityChanged(LibraryTypePriority.none),
+              ),
+              _SortOption(
+                icon: Icons.book_outlined,
+                label: 'Ebooks first',
+                selected: typePriority == LibraryTypePriority.ebooks,
+                onTap: () => onTypePriorityChanged(LibraryTypePriority.ebooks),
+              ),
+              _SortOption(
+                icon: Icons.collections_outlined,
+                label: 'Manga first',
+                selected: typePriority == LibraryTypePriority.manga,
+                onTap: () => onTypePriorityChanged(LibraryTypePriority.manga),
+              ),
+              _SortOption(
+                icon: Icons.auto_stories_outlined,
+                label: 'Novels first',
+                selected: typePriority == LibraryTypePriority.novels,
+                onTap: () => onTypePriorityChanged(LibraryTypePriority.novels),
+              ),
+            ],
           ],
         ),
       ),

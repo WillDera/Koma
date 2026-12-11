@@ -26,6 +26,41 @@ import '../../core/services/notification_service.dart';
 import '../../features/reader/reader_settings_sheet.dart';
 import '../../widgets/library_book_card.dart';
 
+/// Library shell layout: rich rails + collections, or one simple vertical list.
+enum LibraryDisplayMode {
+  rich,
+  simple;
+
+  static LibraryDisplayMode fromId(String? id) {
+    for (final m in values) {
+      if (m.name == id) return m;
+    }
+    return rich;
+  }
+}
+
+/// Type-first ordering for the simple library list (and filter sheet).
+enum LibraryTypePriority {
+  /// No type grouping — pure sort order across all titles.
+  none,
+
+  /// Ebooks first, then everything else by sort.
+  ebooks,
+
+  /// Manga/comics first, then everything else by sort.
+  manga,
+
+  /// Novels first, then everything else by sort.
+  novels;
+
+  static LibraryTypePriority fromId(String? id) {
+    for (final p in values) {
+      if (p.name == id) return p;
+    }
+    return none;
+  }
+}
+
 /// Immutable state for the library screen.
 class LibraryState {
   const LibraryState({
@@ -48,6 +83,9 @@ class LibraryState {
     this.extensionNames = const {},
     this.extensionItemTypes = const {},
     this.newChapters = const {},
+    this.displayMode = LibraryDisplayMode.rich,
+    this.typePriority = LibraryTypePriority.none,
+    this.simpleMruKeys = const [],
   });
 
   final List<Book> books;
@@ -79,8 +117,20 @@ class LibraryState {
   /// mangaId → count of unopened (new) chapters. Populated by loadBooks.
   final Map<int, int> newChapters;
 
+  /// Rich rails vs simple single-list library shell.
+  final LibraryDisplayMode displayMode;
+
+  /// Type-first ordering used when merging the simple list.
+  final LibraryTypePriority typePriority;
+
+  /// Recently opened member keys (`b:id` / `m:id`), newest first.
+  /// Simple mode pins these to the top of the list.
+  final List<String> simpleMruKeys;
+
   /// Whether chrome pills (source / type / size) should render on cards.
   bool get showCardChrome => !minimalCards && showSourcePills;
+
+  bool get isSimpleDisplay => displayMode == LibraryDisplayMode.simple;
 
   int get totalNewChapters => newChapters.values.fold(0, (a, b) => a + b);
 
@@ -124,6 +174,9 @@ class LibraryState {
     Map<String, String>? extensionNames,
     Map<String, String>? extensionItemTypes,
     Map<int, int>? newChapters,
+    LibraryDisplayMode? displayMode,
+    LibraryTypePriority? typePriority,
+    List<String>? simpleMruKeys,
   }) {
     return LibraryState(
       books: books ?? this.books,
@@ -145,6 +198,9 @@ class LibraryState {
       extensionNames: extensionNames ?? this.extensionNames,
       extensionItemTypes: extensionItemTypes ?? this.extensionItemTypes,
       newChapters: newChapters ?? this.newChapters,
+      displayMode: displayMode ?? this.displayMode,
+      typePriority: typePriority ?? this.typePriority,
+      simpleMruKeys: simpleMruKeys ?? this.simpleMruKeys,
     );
   }
 }
@@ -157,6 +213,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
   static const _keyShowContinueButton = 'library_show_continue_button';
   static const _keyGridColumns = 'library_grid_columns';
   static const _keyCardVariant = 'library_card_variant';
+  static const _keyDisplayMode = 'library_display_mode';
+  static const _keyTypePriority = 'library_type_priority';
+  static const _keySimpleMru = 'library_simple_mru';
+
+  /// Cap so the MRU list cannot grow without bound.
+  static const _simpleMruCap = 200;
 
   @override
   LibraryState build() => const LibraryState();
@@ -185,6 +247,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
       showContinueButton: prefs.getBool(_keyShowContinueButton) ?? false,
       gridColumns: (prefs.getInt(_keyGridColumns) ?? 2).clamp(2, 5),
       cardVariant: variant,
+      displayMode: LibraryDisplayMode.fromId(prefs.getString(_keyDisplayMode)),
+      typePriority: LibraryTypePriority.fromId(
+        prefs.getString(_keyTypePriority),
+      ),
+      simpleMruKeys: prefs.getStringList(_keySimpleMru) ?? const [],
     );
     // Prefetch so Library isn't empty on first paint after splash.
     await loadBooks();
@@ -240,6 +307,34 @@ class LibraryNotifier extends Notifier<LibraryState> {
       await prefs.setInt(_keyCardVariant, value.index);
       await prefs.setBool(_keyIsGridView, isGrid);
     });
+  }
+
+  void setDisplayMode(LibraryDisplayMode value) {
+    state = state.copyWith(displayMode: value);
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setString(_keyDisplayMode, value.name),
+    );
+  }
+
+  void setTypePriority(LibraryTypePriority value) {
+    state = state.copyWith(typePriority: value);
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setString(_keyTypePriority, value.name),
+    );
+  }
+
+  /// Pin [key] (`b:id` / `m:id`) as most-recently-opened for simple mode.
+  void noteOpened(String key) {
+    if (key.isEmpty) return;
+    final next = <String>[
+      key,
+      for (final k in state.simpleMruKeys)
+        if (k != key) k,
+    ].take(_simpleMruCap).toList(growable: false);
+    state = state.copyWith(simpleMruKeys: next);
+    SharedPreferences.getInstance().then(
+      (prefs) => prefs.setStringList(_keySimpleMru, next),
+    );
   }
 
   Future<void> loadBooks() async {

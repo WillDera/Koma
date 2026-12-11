@@ -35,6 +35,7 @@ import '../../core/services/security_prefs.dart';
 import '../../core/services/user_profile.dart';
 import '../../router/router.dart';
 import '../discover/explore_view_prefs.dart';
+import '../library/library_provider.dart';
 import '../reader/reader_settings_provider.dart';
 import '../reader/reader_settings_sheet.dart' show ReadingMode;
 import '../snippets/snippets_screen.dart';
@@ -414,6 +415,8 @@ class _AppearanceSection extends ConsumerWidget {
     final c = context.colors;
     final theme = ref.watch(themeProvider);
     final tn = ref.read(themeProvider.notifier);
+    final library = ref.watch(libraryProvider);
+    final ln = ref.read(libraryProvider.notifier);
 
     return Column(
       children: [
@@ -550,6 +553,40 @@ class _AppearanceSection extends ConsumerWidget {
                     current: theme.customAccentHex,
                     fallback: theme.accentColor,
                     onSubmit: tn.setCustomAccentHex,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        _gap,
+        SettingsSection(
+          title: 'Library',
+          padding: _pad,
+          footer:
+              'Simple lists every title in one vertical page. Recently opened titles pin to the top.',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Display mode',
+                    style: TextStyle(
+                      color: c.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedControl<LibraryDisplayMode>(
+                    segments: const {
+                      LibraryDisplayMode.rich: 'Rich',
+                      LibraryDisplayMode.simple: 'Simple',
+                    },
+                    value: library.displayMode,
+                    onChanged: ln.setDisplayMode,
                   ),
                 ],
               ),

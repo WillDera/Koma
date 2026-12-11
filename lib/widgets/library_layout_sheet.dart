@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
+import '../features/library/library_provider.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens/app_spacing.dart';
 import 'glass_pill_nav.dart';
@@ -79,6 +80,29 @@ class LibraryLayoutSheet extends ConsumerWidget {
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Library layout',
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Simple shows every title in one vertical list — no rails or collections.',
+                style: TextStyle(color: c.textTertiary, fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              SegmentedControl<LibraryDisplayMode>(
+                segments: const {
+                  LibraryDisplayMode.rich: 'Rich',
+                  LibraryDisplayMode.simple: 'Simple',
+                },
+                value: library.displayMode,
+                onChanged: ln.setDisplayMode,
               ),
               const SizedBox(height: 16),
               Text(
