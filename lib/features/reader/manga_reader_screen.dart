@@ -120,16 +120,19 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   // ── Webtoon scroll anchoring ─────────────────────────────────────
   // Scroll offset is measured from the top of the list, so any height
   // change *above* the viewport (16:9 placeholder → full strip) shifts
-  // what the fixed offset points at. Remember the topmost visible item
-  // and re-jump to it after those layout changes.
+  // what the fixed offset points at. Compensate by moving the offset by
+  // the same delta — never jumpTo a remembered index, which fights an
+  // active drag and pins the user in place.
 
   /// Flat index of the topmost partially-visible webtoon item.
   int? _anchorIndex;
 
-  /// [ItemPosition.itemLeadingEdge] of [_anchorIndex] when last observed.
-  double _anchorLeadingEdge = 0;
+  /// Coalesced height-delta of items above the viewport, applied next frame.
+  double _pendingHeightDelta = 0;
+  bool _heightDeltaScheduled = false;
 
-  bool _reanchorScheduled = false;
+  /// Drives pixel-offset compensation when strips above resize.
+  final ScrollOffsetController _scrollOffsetCtrl = ScrollOffsetController();
 
   /// The full chapter list for this manga (cached for navigation lookups).
   List<MangaChapter> _chapters = [];
@@ -516,8 +519,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   Future<void> _load() async {
     final session = _loadSession;
-    // Fresh page list — the scroll anchor from the previous list is invalid.
+    // Fresh page list — scroll anchor and pending corrections are invalid.
     _anchorIndex = null;
+    _pendingHeightDelta = 0;
+    _heightDeltaScheduled = false;
     try {
       final currentCh = _getCurrentChapter();
       if (currentCh == null) {
@@ -874,31 +879,29 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     return best < 0 ? positions.first.index : best;
   }
 
-  /// Re-jumps the continuous list to the remembered anchor after a layout
-  /// change above the viewport. Coalesced to one jump per frame.
-  void _scheduleReanchor() {
-    if (_reanchorScheduled) return;
-    final anchor = _anchorIndex;
-    if (anchor == null) return;
-    _reanchorScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _reanchorScheduled = false;
-      if (!mounted || !_itemScrollCtrl.isAttached) return;
-      // Re-read: scroll listener may have moved the anchor during the frame.
-      final a = _anchorIndex;
-      if (a == null || a >= _pages.length) return;
-      _itemScrollCtrl.jumpTo(index: a, alignment: _anchorLeadingEdge);
-    });
-  }
-
   /// Called from [ReaderViewProps.onItemHeightChanged] when a webtoon
-  /// item's layout height changes (SizeChangedLayoutNotifier only fires
-  /// on real size changes). Only heights *above* the anchor shift the
-  /// anchor's screen position; ignore growth below it.
-  void _onItemHeightChanged(int index, double height) {
+  /// item's layout height changes by [delta]. Content above the viewport
+  /// growing by N px means the fixed scroll offset now points N px too
+  /// early — add N back so the visible strips stay put under the finger.
+  /// Coalesced into one offset adjustment per frame.
+  void _onItemHeightChanged(int index, double delta) {
+    if (delta == 0) return;
     final anchor = _anchorIndex;
     if (anchor == null || index >= anchor) return;
-    _scheduleReanchor();
+
+    _pendingHeightDelta += delta;
+    if (_heightDeltaScheduled) return;
+    _heightDeltaScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _heightDeltaScheduled = false;
+      final adj = _pendingHeightDelta;
+      _pendingHeightDelta = 0;
+      if (adj == 0 || !mounted) return;
+      _scrollOffsetCtrl.animateScroll(
+        offset: adj,
+        duration: Duration.zero,
+      );
+    });
   }
 
   /// Listens for scroll position changes.
@@ -912,7 +915,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
     final top = _topmostVisible(positions);
     _anchorIndex = top.index;
-    _anchorLeadingEdge = top.itemLeadingEdge;
 
     final flatIndex = top.index;
     if (flatIndex >= _pages.length) return;
@@ -1618,6 +1620,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                                 props: pageProps,
                                 itemScrollController: _itemScrollCtrl,
                                 itemPositionsListener: _itemPositionsListener,
+                                scrollOffsetController: _scrollOffsetCtrl,
                               )
                             : MangaImageViewPaged(
                                 props: pageProps,

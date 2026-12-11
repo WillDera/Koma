@@ -19,12 +19,14 @@ class MangaImageViewWebtoon extends StatelessWidget {
   final ReaderViewProps props;
   final ItemScrollController itemScrollController;
   final ItemPositionsListener itemPositionsListener;
+  final ScrollOffsetController scrollOffsetController;
 
   const MangaImageViewWebtoon({
     super.key,
     required this.props,
     required this.itemScrollController,
     required this.itemPositionsListener,
+    required this.scrollOffsetController,
   });
 
   @override
@@ -41,6 +43,7 @@ class MangaImageViewWebtoon extends StatelessWidget {
     return ScrollablePositionedList.builder(
       itemScrollController: itemScrollController,
       itemPositionsListener: itemPositionsListener,
+      scrollOffsetController: scrollOffsetController,
       scrollDirection: Axis.vertical,
       itemCount: pages.length + 1, // +1 for bottom spacer
       // Bound how many off-screen strips stay mounted. Each live page pins a
@@ -98,12 +101,11 @@ class MangaImageViewWebtoon extends StatelessWidget {
   }
 }
 
-/// Invokes [onHeightChanged] (post-frame) whenever its child's layout height
-/// changes. Unlike [SizeChangedLayoutNotifier], carries the new height and
-/// never reports the initial layout.
+/// Invokes [onHeightChanged] (post-frame) with the height *delta* whenever
+/// its child's layout height changes. Never reports the initial layout.
 class _HeightReporter extends SingleChildRenderObjectWidget {
   final int index;
-  final void Function(int index, double height) onHeightChanged;
+  final void Function(int index, double heightDelta) onHeightChanged;
 
   const _HeightReporter({
     required this.index,
@@ -129,7 +131,7 @@ class _HeightReporter extends SingleChildRenderObjectWidget {
 
 class _RenderHeightReporter extends RenderProxyBox {
   int index;
-  void Function(int index, double height) onHeightChanged;
+  void Function(int index, double heightDelta) onHeightChanged;
   double? _lastHeight;
 
   _RenderHeightReporter({required this.index, required this.onHeightChanged});
@@ -138,11 +140,13 @@ class _RenderHeightReporter extends RenderProxyBox {
   void performLayout() {
     super.performLayout();
     final h = size.height;
-    if (_lastHeight != null && h != _lastHeight) {
+    final prev = _lastHeight;
+    if (prev != null && h != prev) {
       final i = index;
+      final delta = h - prev;
       final cb = onHeightChanged;
-      // Defer past the layout phase — jumpTo during layout is illegal.
-      SchedulerBinding.instance.addPostFrameCallback((_) => cb(i, h));
+      // Defer past the layout phase — mutating scroll during layout is illegal.
+      SchedulerBinding.instance.addPostFrameCallback((_) => cb(i, delta));
     }
     _lastHeight = h;
   }

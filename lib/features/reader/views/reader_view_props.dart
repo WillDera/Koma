@@ -27,10 +27,10 @@ class ReaderViewProps {
   /// Bumped per-page when the user taps Reload so image widgets remount.
   final Map<int, int> pageRetryTokens;
 
-  /// Reports a webtoon item's layout height after it changes (e.g. the
-  /// 16:9 loading placeholder swapping for a full-height strip). Used to
-  /// re-anchor scroll when content *above* the viewport grows or shrinks.
-  final void Function(int index, double height)? onItemHeightChanged;
+  /// Reports a webtoon item's layout height *delta* after it changes (e.g.
+  /// the 16:9 loading placeholder swapping for a full-height strip). Used to
+  /// compensate scroll offset when content *above* the viewport resizes.
+  final void Function(int index, double heightDelta)? onItemHeightChanged;
 
   const ReaderViewProps({
     required this.pages,
