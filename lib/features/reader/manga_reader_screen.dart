@@ -117,6 +117,20 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   Timer? _readingTimer;
   int _elapsedReadingSeconds = 0;
 
+  // ── Webtoon scroll anchoring ─────────────────────────────────────
+  // Scroll offset is measured from the top of the list, so any height
+  // change *above* the viewport (16:9 placeholder → full strip) shifts
+  // what the fixed offset points at. Remember the topmost visible item
+  // and re-jump to it after those layout changes.
+
+  /// Flat index of the topmost partially-visible webtoon item.
+  int? _anchorIndex;
+
+  /// [ItemPosition.itemLeadingEdge] of [_anchorIndex] when last observed.
+  double _anchorLeadingEdge = 0;
+
+  bool _reanchorScheduled = false;
+
   /// The full chapter list for this manga (cached for navigation lookups).
   List<MangaChapter> _chapters = [];
 
@@ -211,6 +225,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     _itemPositionsListener.itemPositions.removeListener(_onWebtoonScroll);
     WidgetsBinding.instance.removeObserver(this);
+    _anchorIndex = null;
     _pageCtrl.dispose();
     _currentPageNotifier.dispose();
     _showToolbar.dispose();
@@ -501,6 +516,8 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   Future<void> _load() async {
     final session = _loadSession;
+    // Fresh page list — the scroll anchor from the previous list is invalid.
+    _anchorIndex = null;
     try {
       final currentCh = _getCurrentChapter();
       if (currentCh == null) {
@@ -828,6 +845,62 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   // ── Scroll listener (continuous modes — webtoon, long strip) ──
 
+  /// Topmost visible item: smallest [ItemPosition.itemLeadingEdge] among
+  /// items that intersect the viewport. [ItemPositionsListener] returns an
+  /// unsorted iterable (layout visit order, primary+secondary lists), so
+  /// `positions.first` is *not* reliably the top of the screen. Items fully
+  /// scrolled off above have leadingEdge < 0 but trailingEdge <= 0 — those
+  /// must not become the anchor.
+  ItemPosition _topmostVisible(Iterable<ItemPosition> positions) {
+    ItemPosition? best;
+    for (final p in positions) {
+      if (p.itemTrailingEdge <= 0 || p.itemLeadingEdge >= 1) continue;
+      if (best == null || p.itemLeadingEdge < best.itemLeadingEdge) {
+        best = p;
+      }
+    }
+    return best ?? positions.first;
+  }
+
+  /// Bottom-most visible item: largest index among items that intersect
+  /// the viewport. Used for the next-chapter preload trigger.
+  int _bottomVisibleIndex(Iterable<ItemPosition> positions) {
+    var best = -1;
+    for (final p in positions) {
+      if (p.itemTrailingEdge > 0 && p.itemLeadingEdge < 1 && p.index > best) {
+        best = p.index;
+      }
+    }
+    return best < 0 ? positions.first.index : best;
+  }
+
+  /// Re-jumps the continuous list to the remembered anchor after a layout
+  /// change above the viewport. Coalesced to one jump per frame.
+  void _scheduleReanchor() {
+    if (_reanchorScheduled) return;
+    final anchor = _anchorIndex;
+    if (anchor == null) return;
+    _reanchorScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reanchorScheduled = false;
+      if (!mounted || !_itemScrollCtrl.isAttached) return;
+      // Re-read: scroll listener may have moved the anchor during the frame.
+      final a = _anchorIndex;
+      if (a == null || a >= _pages.length) return;
+      _itemScrollCtrl.jumpTo(index: a, alignment: _anchorLeadingEdge);
+    });
+  }
+
+  /// Called from [ReaderViewProps.onItemHeightChanged] when a webtoon
+  /// item's layout height changes (SizeChangedLayoutNotifier only fires
+  /// on real size changes). Only heights *above* the anchor shift the
+  /// anchor's screen position; ignore growth below it.
+  void _onItemHeightChanged(int index, double height) {
+    final anchor = _anchorIndex;
+    if (anchor == null || index >= anchor) return;
+    _scheduleReanchor();
+  }
+
   /// Listens for scroll position changes.
   ///
   /// When the user scrolls into a page belonging to a different chapter,
@@ -836,7 +909,12 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   void _onWebtoonScroll() {
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return;
-    final flatIndex = positions.first.index;
+
+    final top = _topmostVisible(positions);
+    _anchorIndex = top.index;
+    _anchorLeadingEdge = top.itemLeadingEdge;
+
+    final flatIndex = top.index;
     if (flatIndex >= _pages.length) return;
     if (flatIndex == _currentPageNotifier.value) return;
 
@@ -860,7 +938,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
 
     // ── Next-chapter preload trigger when near the end ──
-    final distToEnd = _pages.length - 1 - positions.last.index;
+    final distToEnd = _pages.length - 1 - _bottomVisibleIndex(positions);
     if (distToEnd <= _pagePreloadAmount && !_isLastPageTransition) {
       _triggerNextChapterPreload();
     }
@@ -1439,6 +1517,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     onLongPress: _showLongPressMenu,
     onRetryPage: _retryPage,
     pageRetryTokens: Map<int, int>.from(_pageRetryTokens),
+    onItemHeightChanged: _onItemHeightChanged,
   );
 
   @override

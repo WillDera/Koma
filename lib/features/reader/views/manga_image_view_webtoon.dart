@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../reader_settings_sheet.dart';
@@ -34,6 +36,7 @@ class MangaImageViewWebtoon extends StatelessWidget {
         mode == ReadingMode.longStrip ||
         mode == ReadingMode.longStripWithGaps;
     final gap = mode == ReadingMode.longStripWithGaps ? 6.0 : 0.0;
+    final onHeight = props.onItemHeightChanged;
 
     return ScrollablePositionedList.builder(
       itemScrollController: itemScrollController,
@@ -78,8 +81,69 @@ class MangaImageViewWebtoon extends StatelessWidget {
             child: image,
           );
         }
+        // Surface layout-height changes (placeholder → decoded strip) so the
+        // reader can re-anchor scroll when content above the viewport changes
+        // size. Notification fires mid-layout; the report itself is deferred
+        // to the next frame so we never jumpTo during layout.
+        if (onHeight != null) {
+          image = _HeightReporter(
+            index: index,
+            onHeightChanged: onHeight,
+            child: image,
+          );
+        }
         return image;
       },
     );
+  }
+}
+
+/// Invokes [onHeightChanged] (post-frame) whenever its child's layout height
+/// changes. Unlike [SizeChangedLayoutNotifier], carries the new height and
+/// never reports the initial layout.
+class _HeightReporter extends SingleChildRenderObjectWidget {
+  final int index;
+  final void Function(int index, double height) onHeightChanged;
+
+  const _HeightReporter({
+    required this.index,
+    required this.onHeightChanged,
+    required Widget child,
+  }) : super(child: child);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderHeightReporter(index: index, onHeightChanged: onHeightChanged);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeightReporter renderObject,
+  ) {
+    renderObject
+      ..index = index
+      ..onHeightChanged = onHeightChanged;
+  }
+}
+
+class _RenderHeightReporter extends RenderProxyBox {
+  int index;
+  void Function(int index, double height) onHeightChanged;
+  double? _lastHeight;
+
+  _RenderHeightReporter({required this.index, required this.onHeightChanged});
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final h = size.height;
+    if (_lastHeight != null && h != _lastHeight) {
+      final i = index;
+      final cb = onHeightChanged;
+      // Defer past the layout phase — jumpTo during layout is illegal.
+      SchedulerBinding.instance.addPostFrameCallback((_) => cb(i, h));
+    }
+    _lastHeight = h;
   }
 }
