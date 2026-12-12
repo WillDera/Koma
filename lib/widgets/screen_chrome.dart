@@ -17,10 +17,7 @@ class ScreenBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     // Material ancestor required by TextField / ink widgets on overlay
     // routes that sit above the shell without a Scaffold (e.g. Search).
-    return Material(
-      color: context.colors.bg,
-      child: child,
-    );
+    return Material(color: context.colors.bg, child: child);
   }
 }
 
@@ -123,6 +120,10 @@ class StaggeredFadeScale extends StatelessWidget {
   /// do not start another ticker.
   static final Set<String> _played = {};
 
+  /// Drop the played keys. Called when a new route is pushed so the set does
+  /// not grow for the whole app session.
+  static void reset() => _played.clear();
+
   static String memoryKey(BuildContext context, int index, String? scope) {
     if (scope != null && scope.isNotEmpty) return '$scope#$index';
     final route = ModalRoute.of(context)?.settings.name ?? '';
@@ -170,7 +171,8 @@ class _StaggeredFadeScaleAnimator extends StatefulWidget {
       _StaggeredFadeScaleAnimatorState();
 }
 
-class _StaggeredFadeScaleAnimatorState extends State<_StaggeredFadeScaleAnimator>
+class _StaggeredFadeScaleAnimatorState
+    extends State<_StaggeredFadeScaleAnimator>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _fade;

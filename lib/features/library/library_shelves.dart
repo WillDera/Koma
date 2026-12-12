@@ -1,11 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../core/models/book.dart';
 import '../../core/models/library_group.dart';
 import '../../core/models/manga.dart';
-import '../../core/utils/image_cache.dart';
 import '../../theme/app_icons.dart';
 import '../../widgets/catalog_card_layout.dart';
 import '../../widgets/empty_state.dart';
@@ -13,15 +10,18 @@ import '../../widgets/library_book_card.dart';
 import '../../widgets/library_group_stack_card.dart';
 import '../../widgets/screen_chrome.dart';
 import 'library_cards.dart';
+import 'library_covers.dart';
 import 'library_provider.dart';
 import 'library_query.dart';
+import 'library_selection.dart';
 
 class SimpleLibraryShelf extends StatelessWidget {
   const SimpleLibraryShelf({
     super.key,
     required this.items,
     required this.provider,
-    required this.notifier,
+    required this.selection,
+    required this.onToggleSelection,
     required this.mangaThumbnails,
     required this.bookCover,
     required this.mangaCover,
@@ -33,7 +33,8 @@ class SimpleLibraryShelf extends StatelessWidget {
 
   final List<SimpleLibraryItem> items;
   final LibraryState provider;
-  final LibraryNotifier notifier;
+  final LibrarySelection selection;
+  final void Function(String key) onToggleSelection;
   final Map<int, String?> mangaThumbnails;
   final ImageProvider? Function(Book) bookCover;
   final ImageProvider? Function(Manga) mangaCover;
@@ -87,16 +88,16 @@ class SimpleLibraryShelf extends StatelessWidget {
       return LibraryBookCard(
         book: book,
         variant: variant,
-        selected: provider.selectedIds.contains('b:${book.id}'),
-        selectionMode: provider.selectionMode,
+        selected: selection.contains('b:${book.id}'),
+        selectionMode: selection.mode,
         showSourcePills: provider.showCardChrome,
         minimalChrome: provider.minimalCards,
         enriching: enrichingBookId == book.id,
-        onTap: () => provider.selectionMode
-            ? notifier.toggleSelection('b:${book.id}')
+        onTap: () => selection.mode
+            ? onToggleSelection('b:${book.id}')
             : onOpenBook(context, book.id),
-        onLongPress: () => provider.selectionMode
-            ? notifier.toggleSelection('b:${book.id}')
+        onLongPress: () => selection.mode
+            ? onToggleSelection('b:${book.id}')
             : onBookLongPress(book),
       );
     }
@@ -106,23 +107,23 @@ class SimpleLibraryShelf extends StatelessWidget {
         manga: manga,
         newChapterCount: provider.newChapters[manga.id] ?? 0,
         localImagePath: mangaThumbnails[manga.id],
-        selected: provider.selectedIds.contains('m:${manga.id}'),
-        selectionMode: provider.selectionMode,
+        selected: selection.contains('m:${manga.id}'),
+        selectionMode: selection.mode,
         extensionName:
             provider.extensionNames[manga.sourceId] ?? manga.sourceId,
         showSourcePills: provider.showCardChrome,
-        onTap: () => provider.selectionMode
-            ? notifier.toggleSelection('m:${manga.id}')
+        onTap: () => selection.mode
+            ? onToggleSelection('m:${manga.id}')
             : onOpenManga(context, manga),
-        onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
+        onLongPress: () => onToggleSelection('m:${manga.id}'),
       );
     }
     return MangaLibraryCard(
       manga: manga,
       newChapterCount: provider.newChapters[manga.id] ?? 0,
       localImagePath: mangaThumbnails[manga.id],
-      selected: provider.selectedIds.contains('m:${manga.id}'),
-      selectionMode: provider.selectionMode,
+      selected: selection.contains('m:${manga.id}'),
+      selectionMode: selection.mode,
       extensionName: provider.extensionNames[manga.sourceId] ?? manga.sourceId,
       showSourcePills: provider.showCardChrome,
       showUnreadBadge: true,
@@ -130,10 +131,10 @@ class SimpleLibraryShelf extends StatelessWidget {
       formatBadge: item.isNovel && !provider.minimalCards ? 'Novel' : null,
       variant: variant,
       onContinue: () => onOpenManga(context, manga),
-      onTap: () => provider.selectionMode
-          ? notifier.toggleSelection('m:${manga.id}')
+      onTap: () => selection.mode
+          ? onToggleSelection('m:${manga.id}')
           : onOpenManga(context, manga),
-      onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
+      onLongPress: () => onToggleSelection('m:${manga.id}'),
     );
   }
 }
@@ -142,7 +143,8 @@ class LibraryBookShelf extends StatelessWidget {
   final List<Book> books;
   final List<LibraryGroupInfo> groups;
   final LibraryState provider;
-  final LibraryNotifier notifier;
+  final LibrarySelection selection;
+  final void Function(String key) onToggleSelection;
   final Map<int, String?> mangaThumbnails;
   final ValueChanged<int> onOpen;
   final ValueChanged<Book> onBookLongPress;
@@ -160,7 +162,8 @@ class LibraryBookShelf extends StatelessWidget {
     required this.books,
     required this.groups,
     required this.provider,
-    required this.notifier,
+    required this.selection,
+    required this.onToggleSelection,
     required this.mangaThumbnails,
     required this.onOpen,
     required this.onBookLongPress,
@@ -234,7 +237,11 @@ class LibraryBookShelf extends StatelessWidget {
         groupId: group.id,
         name: group.name,
         memberCount: group.members.length,
-        covers: _groupCovers(context, group),
+        covers: groupCoverSlots(
+          group,
+          provider: provider,
+          mangaThumbnails: mangaThumbnails,
+        ),
         listLayout: variant == LibraryCardVariant.list,
         variant: variant,
         minimalChrome: provider.minimalCards,
@@ -246,67 +253,17 @@ class LibraryBookShelf extends StatelessWidget {
     return LibraryBookCard(
       book: book,
       variant: variant,
-      selected: provider.selectedIds.contains('b:${book.id}'),
-      selectionMode: provider.selectionMode,
+      selected: selection.contains('b:${book.id}'),
+      selectionMode: selection.mode,
       showSourcePills: provider.showCardChrome,
       minimalChrome: provider.minimalCards,
       enriching: enrichingBookId == book.id,
-      onTap: () => provider.selectionMode
-          ? notifier.toggleSelection('b:${book.id}')
-          : onOpen(book.id),
-      onLongPress: () => provider.selectionMode
-          ? notifier.toggleSelection('b:${book.id}')
+      onTap: () =>
+          selection.mode ? onToggleSelection('b:${book.id}') : onOpen(book.id),
+      onLongPress: () => selection.mode
+          ? onToggleSelection('b:${book.id}')
           : onBookLongPress(book),
     );
-  }
-
-  List<GroupCoverSlot> _groupCovers(
-    BuildContext context,
-    LibraryGroupInfo group,
-  ) {
-    final booksById = {for (final b in provider.books) b.id: b};
-    final mangasById = {for (final m in provider.mangas) m.id: m};
-    final slots = <GroupCoverSlot>[];
-    for (final m in group.orderedMembers) {
-      if (m.isBook) {
-        final book = booksById[m.itemId];
-        if (book == null) continue;
-        final path = book.coverPath;
-        final ext = book.fileExtension.trim();
-        slots.add(
-          GroupCoverSlot(
-            title: book.title,
-            memberKey: m.memberKey,
-            readingOrder: m.readingOrder,
-            image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? ResizeImage(
-                    FileImage(File(path)),
-                    width: kMangaCoverDecodeWidth,
-                  )
-                : null,
-            badge: ext.isNotEmpty ? ext.toUpperCase() : null,
-          ),
-        );
-      } else {
-        final manga = mangasById[m.itemId];
-        if (manga == null) continue;
-        slots.add(
-          GroupCoverSlot(
-            title: manga.name,
-            memberKey: m.memberKey,
-            readingOrder: m.readingOrder,
-            image: mangaCoverProvider(
-              manga,
-              localThumbPath: mangaThumbnails[manga.id],
-            ),
-            badge: provider.isNovelManga(manga)
-                ? 'Novel'
-                : (provider.extensionNames[manga.sourceId] ?? manga.sourceId),
-          ),
-        );
-      }
-    }
-    return slots;
   }
 }
 
@@ -314,7 +271,8 @@ class LibraryMangaShelf extends StatelessWidget {
   final List<Manga> mangas;
   final List<LibraryGroupInfo> groups;
   final LibraryState provider;
-  final LibraryNotifier notifier;
+  final LibrarySelection selection;
+  final void Function(String key) onToggleSelection;
   final ValueChanged<Manga> onOpen;
   final ValueChanged<LibraryGroupInfo> onOpenGroup;
   final Map<int, String?> mangaThumbnails;
@@ -329,7 +287,8 @@ class LibraryMangaShelf extends StatelessWidget {
     required this.mangas,
     required this.groups,
     required this.provider,
-    required this.notifier,
+    required this.selection,
+    required this.onToggleSelection,
     required this.onOpen,
     required this.onOpenGroup,
     this.mangaThumbnails = const {},
@@ -400,7 +359,11 @@ class LibraryMangaShelf extends StatelessWidget {
         groupId: group.id,
         name: group.name,
         memberCount: group.members.length,
-        covers: _groupCovers(group),
+        covers: groupCoverSlots(
+          group,
+          provider: provider,
+          mangaThumbnails: mangaThumbnails,
+        ),
         listLayout: variant == LibraryCardVariant.list,
         variant: variant,
         minimalChrome: provider.minimalCards,
@@ -414,22 +377,21 @@ class LibraryMangaShelf extends StatelessWidget {
         manga: manga,
         newChapterCount: provider.newChapters[manga.id] ?? 0,
         localImagePath: mangaThumbnails[manga.id],
-        selected: provider.selectedIds.contains('m:${manga.id}'),
-        selectionMode: provider.selectionMode,
+        selected: selection.contains('m:${manga.id}'),
+        selectionMode: selection.mode,
         extensionName: extensionNames[manga.sourceId] ?? manga.sourceId,
         showSourcePills: showSourcePills,
-        onTap: () => provider.selectionMode
-            ? notifier.toggleSelection('m:${manga.id}')
-            : onOpen(manga),
-        onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
+        onTap: () =>
+            selection.mode ? onToggleSelection('m:${manga.id}') : onOpen(manga),
+        onLongPress: () => onToggleSelection('m:${manga.id}'),
       );
     }
     return MangaLibraryCard(
       manga: manga,
       newChapterCount: provider.newChapters[manga.id] ?? 0,
       localImagePath: mangaThumbnails[manga.id],
-      selected: provider.selectedIds.contains('m:${manga.id}'),
-      selectionMode: provider.selectionMode,
+      selected: selection.contains('m:${manga.id}'),
+      selectionMode: selection.mode,
       extensionName: extensionNames[manga.sourceId] ?? manga.sourceId,
       showSourcePills: showSourcePills,
       showUnreadBadge: true,
@@ -437,56 +399,9 @@ class LibraryMangaShelf extends StatelessWidget {
       formatBadge: provider.minimalCards ? null : formatBadge,
       variant: variant,
       onContinue: () => onOpen(manga),
-      onTap: () => provider.selectionMode
-          ? notifier.toggleSelection('m:${manga.id}')
-          : onOpen(manga),
-      onLongPress: () => notifier.toggleSelection('m:${manga.id}'),
+      onTap: () =>
+          selection.mode ? onToggleSelection('m:${manga.id}') : onOpen(manga),
+      onLongPress: () => onToggleSelection('m:${manga.id}'),
     );
-  }
-
-  List<GroupCoverSlot> _groupCovers(LibraryGroupInfo group) {
-    final booksById = {for (final b in provider.books) b.id: b};
-    final mangasById = {for (final m in provider.mangas) m.id: m};
-    final slots = <GroupCoverSlot>[];
-    for (final m in group.orderedMembers) {
-      if (m.isBook) {
-        final book = booksById[m.itemId];
-        if (book == null) continue;
-        final path = book.coverPath;
-        final ext = book.fileExtension.trim();
-        slots.add(
-          GroupCoverSlot(
-            title: book.title,
-            memberKey: m.memberKey,
-            readingOrder: m.readingOrder,
-            image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? ResizeImage(
-                    FileImage(File(path)),
-                    width: kMangaCoverDecodeWidth,
-                  )
-                : null,
-            badge: ext.isNotEmpty ? ext.toUpperCase() : null,
-          ),
-        );
-      } else {
-        final manga = mangasById[m.itemId];
-        if (manga == null) continue;
-        slots.add(
-          GroupCoverSlot(
-            title: manga.name,
-            memberKey: m.memberKey,
-            readingOrder: m.readingOrder,
-            image: mangaCoverProvider(
-              manga,
-              localThumbPath: mangaThumbnails[manga.id],
-            ),
-            badge: provider.isNovelManga(manga)
-                ? 'Novel'
-                : (extensionNames[manga.sourceId] ?? manga.sourceId),
-          ),
-        );
-      }
-    }
-    return slots;
   }
 }

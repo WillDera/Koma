@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/library_category.dart';
+import '../../core/providers.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens/app_spacing.dart';
 import '../../widgets/animated_press.dart';
@@ -8,6 +10,7 @@ import '../../widgets/glass_pill_nav.dart';
 import '../../widgets/icon_button_round.dart';
 import 'library_provider.dart';
 import 'library_query.dart';
+import 'library_section.dart';
 
 /// Owns its [TextEditingController] so cancel/create don't dispose it while
 /// the dialog route is still animating out.
@@ -460,5 +463,91 @@ class TriStateGlyph extends StatelessWidget {
       ),
       child: glyph == null ? null : Icon(glyph, size: 17, color: c.onAccent),
     );
+  }
+}
+
+/// Open the filter sheet for a library section.
+///
+/// The sheet owns its search field; the text itself lives in
+/// [libraryQueryProvider], so no screen needs to keep a controller.
+Future<void> showLibraryFilterSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  required LibrarySection section,
+  required bool simple,
+}) async {
+  final provider = ref.read(libraryProvider);
+  final query = ref.read(libraryQueryProvider);
+  final mangaSection = !simple && section == LibrarySection.manga;
+  final filters = Map<LibraryFilterType, LibraryFilterMode>.from(query.filters);
+  var selectedSort = query.sort;
+  var selectedTypePriority = provider.typePriority;
+  var showSourcePills = provider.showSourcePills;
+  var selectedCategoryId = query.categoryId;
+  final categories = provider.categories;
+  final queryCtrl = TextEditingController(
+    text: mangaSection ? query.mangaQuery : query.bookQuery,
+  );
+  try {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => LibraryFilterSheet(
+          filters: filters,
+          sort: selectedSort,
+          typePriority: selectedTypePriority,
+          showTypePriority: simple,
+          showSourcePills: showSourcePills,
+          queryController: queryCtrl,
+          queryHint: simple
+              ? 'Filter library'
+              : switch (section) {
+                  LibrarySection.books => 'Filter books',
+                  LibrarySection.novels => 'Filter novels',
+                  LibrarySection.manga => 'Filter manga',
+                },
+          categories: simple || mangaSection ? categories : const [],
+          selectedCategoryId: selectedCategoryId,
+          onCategoryChanged: (id) {
+            setSheetState(() => selectedCategoryId = id);
+            ref.read(libraryQueryProvider.notifier).setCategory(id);
+          },
+          onQueryChanged: (value) {
+            final notifier = ref.read(libraryQueryProvider.notifier);
+            if (mangaSection) {
+              notifier.setMangaQuery(value);
+            } else {
+              notifier.setBookQuery(value);
+            }
+          },
+          onFilterChanged: (filter) {
+            ref.read(libraryQueryProvider.notifier).toggleFilter(filter);
+            final next = ref.read(libraryQueryProvider).filters;
+            setSheetState(() {
+              filters
+                ..clear()
+                ..addAll(next);
+            });
+          },
+          onSortChanged: (sort) {
+            setSheetState(() => selectedSort = sort);
+            ref.read(libraryQueryProvider.notifier).setSort(sort);
+          },
+          onTypePriorityChanged: (priority) {
+            setSheetState(() => selectedTypePriority = priority);
+            ref.read(libraryProvider.notifier).setTypePriority(priority);
+          },
+          onShowSourcePillsChanged: (value) {
+            setSheetState(() => showSourcePills = value);
+            ref.read(libraryProvider.notifier).setShowSourcePills(value);
+          },
+        ),
+      ),
+    );
+  } finally {
+    queryCtrl.dispose();
   }
 }

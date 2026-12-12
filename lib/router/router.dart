@@ -14,6 +14,8 @@ import '../features/history/history_screen.dart';
 import '../features/library/book_detail_screen.dart';
 import '../features/library/collections_screen.dart';
 import '../features/library/library_screen.dart';
+import '../features/library/library_section.dart';
+import '../features/library/library_view_all_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/reader/manga_reader_screen.dart';
 import '../features/reader/novel_reader_screen.dart';
@@ -54,6 +56,7 @@ abstract final class Routes {
   static const globalSearch = 'globalSearch';
   static const pdfReader = 'pdfReader';
   static const migrateBatch = 'migrateBatch';
+  static const librarySection = 'librarySection';
 }
 
 // ── Typed argument records for detail routes ─────────────────────────
@@ -157,6 +160,23 @@ final GoRouter appRouter = GoRouter(
               path: '/library',
               name: Routes.library,
               builder: (context, state) => const LibraryScreen(),
+              routes: [
+                // View all sits inside the library branch, not above the
+                // shell, so the bottom nav stays. go_router pops the branch
+                // navigator first on system back (see delegate popRoute).
+                GoRoute(
+                  path: 'section',
+                  name: Routes.librarySection,
+                  builder: (context, state) {
+                    final extra = state.extra;
+                    return LibraryViewAllScreen(
+                      section: extra is LibrarySection
+                          ? extra
+                          : LibrarySection.books,
+                    );
+                  },
+                ),
+              ],
             ),
           ],
         ),
@@ -364,10 +384,7 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) {
         final args = state.extra as PdfReaderArgs?;
         final bookId = args?.bookId ?? 0;
-        return PdfReaderScreen(
-          bookId: bookId,
-          initialPage: args?.initialPage,
-        );
+        return PdfReaderScreen(bookId: bookId, initialPage: args?.initialPage);
       },
     ),
     GoRoute(

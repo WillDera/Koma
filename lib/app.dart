@@ -8,9 +8,19 @@ import 'core/services/session_memory.dart';
 import 'router/router.dart';
 import 'theme/theme_provider.dart';
 import 'widgets/app_lock_overlay.dart';
+import 'widgets/screen_chrome.dart';
 
-final RouteObserver<ModalRoute<void>> routeObserver =
-    RouteObserver<ModalRoute<void>>();
+/// Route observer for cache/refresh hooks. Also drops the staggered entrance
+/// memory on each push so that set cannot grow for the whole app session.
+class _AppRouteObserver extends RouteObserver<ModalRoute<void>> {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    StaggeredFadeScale.reset();
+  }
+}
+
+final RouteObserver<ModalRoute<void>> routeObserver = _AppRouteObserver();
 
 class KomaApp extends ConsumerStatefulWidget {
   const KomaApp({super.key});
@@ -77,8 +87,7 @@ class _KomaAppState extends ConsumerState<KomaApp> with WidgetsBindingObserver {
       builder: (lightDynamic, darkDynamic) {
         final lp = lightDynamic?.primary;
         final dp = darkDynamic?.primary;
-        if (lp != theme.lightDynamicPrimary ||
-            dp != theme.darkDynamicPrimary) {
+        if (lp != theme.lightDynamicPrimary || dp != theme.darkDynamicPrimary) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             notifier.setDynamicColorSchemes(lightDynamic, darkDynamic);
           });
@@ -97,8 +106,8 @@ class _KomaAppState extends ConsumerState<KomaApp> with WidgetsBindingObserver {
             // Text sits outside Material/Scaffold. Overlays and ColoredBox
             // loading states hit that path. Force a clean default once here
             // so no screen can regress into the debug underline.
-            final base = Theme.of(context).textTheme.bodyMedium ??
-                const TextStyle();
+            final base =
+                Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
             return DefaultTextStyle(
               style: base.copyWith(decoration: TextDecoration.none),
               child: Stack(

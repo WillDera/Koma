@@ -117,11 +117,7 @@ class MediaRail extends StatelessWidget {
 
 /// Compact cover tile used inside [MediaRail]s (fixed width).
 class MediaRailCover extends StatelessWidget {
-  const MediaRailCover({
-    super.key,
-    required this.child,
-    this.width = 118,
-  });
+  const MediaRailCover({super.key, required this.child, this.width = 118});
 
   final Widget child;
   final double width;
@@ -139,11 +135,15 @@ class MediaRailViewAllBar extends StatelessWidget {
     required this.title,
     required this.onBack,
     this.countLabel,
+    this.trailing,
   });
 
   final String title;
   final String? countLabel;
   final VoidCallback onBack;
+
+  /// Optional action shown at the end of the bar (e.g. filter and sort).
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +181,7 @@ class MediaRailViewAllBar extends StatelessWidget {
               ],
             ),
           ),
+          ?trailing,
         ],
       ),
     );
@@ -198,10 +199,7 @@ class MediaRailGap extends StatelessWidget {
 
 /// Empty placeholder matching rail chrome when a section has no items yet.
 class MediaRailEmptyHint extends StatelessWidget {
-  const MediaRailEmptyHint({
-    super.key,
-    required this.message,
-  });
+  const MediaRailEmptyHint({super.key, required this.message});
 
   final String message;
 

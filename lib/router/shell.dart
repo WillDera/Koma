@@ -17,10 +17,12 @@ import '../widgets/glass_pill_nav.dart';
 import '../widgets/nav_drawer.dart';
 import '../widgets/stats_popup.dart';
 
-/// When true, a tab is consuming system back for in-tab history (Library
-/// section view-all, Explore search / view-all, …). [MainShell] must not exit
-/// the app or jump tabs — nested [PopScope]s with `canPop: false` alone are
-/// not enough because the shell route is a separate navigator entry.
+/// When true, a tab is consuming system back for in-tab history (Explore
+/// search / view-all). [MainShell] must not exit the app or jump tabs —
+/// nested [PopScope]s with `canPop: false` alone are not enough because the
+/// shell route is a separate navigator entry.
+///
+/// Library view-all no longer uses this: it is a real route above the shell.
 class ShellBackInterceptor extends Notifier<bool> {
   @override
   bool build() => false;
@@ -108,7 +110,9 @@ class MainShell extends ConsumerWidget {
     final profileImage = profile.hasAvatar
         ? FileImage(File(profile.avatarPath!))
         : null;
-    final version = ref.watch(packageInfoProvider).when(
+    final version = ref
+        .watch(packageInfoProvider)
+        .when(
           data: (info) => '${info.version}+${info.buildNumber}',
           loading: () => '',
           error: (_, _) => '',

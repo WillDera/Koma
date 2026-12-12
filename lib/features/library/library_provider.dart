@@ -25,6 +25,7 @@ import '../../core/services/local_cbz_source.dart';
 import '../../core/services/notification_service.dart';
 import '../../features/reader/reader_settings_sheet.dart';
 import '../../widgets/library_book_card.dart';
+import 'library_selection.dart';
 
 /// Library shell layout: rich rails + collections, or one simple vertical list.
 enum LibraryDisplayMode {
@@ -71,8 +72,6 @@ class LibraryState {
     this.groups = const [],
     this.loading = true,
     this.error,
-    this.selectedIds = const {},
-    this.selectionMode = false,
     this.isGridView = true,
     this.gridColumns = 2,
     this.cardVariant = LibraryCardVariant.grid,
@@ -97,8 +96,6 @@ class LibraryState {
   final List<LibraryGroupInfo> groups;
   final bool loading;
   final String? error;
-  final Set<String> selectedIds;
-  final bool selectionMode;
   final bool isGridView;
   final int gridColumns;
   final LibraryCardVariant cardVariant;
@@ -150,9 +147,9 @@ class LibraryState {
 
   /// Member keys currently assigned to any group.
   Set<String> get groupedMemberKeys => {
-        for (final g in groups)
-          for (final m in g.members) m.memberKey,
-      };
+    for (final g in groups)
+      for (final m in g.members) m.memberKey,
+  };
 
   LibraryState copyWith({
     List<Book>? books,
@@ -162,8 +159,6 @@ class LibraryState {
     List<LibraryGroupInfo>? groups,
     bool? loading,
     String? Function()? error,
-    Set<String>? selectedIds,
-    bool? selectionMode,
     bool? isGridView,
     int? gridColumns,
     LibraryCardVariant? cardVariant,
@@ -186,8 +181,6 @@ class LibraryState {
       groups: groups ?? this.groups,
       loading: loading ?? this.loading,
       error: error != null ? error() : this.error,
-      selectedIds: selectedIds ?? this.selectedIds,
-      selectionMode: selectionMode ?? this.selectionMode,
       isGridView: isGridView ?? this.isGridView,
       gridColumns: gridColumns ?? this.gridColumns,
       cardVariant: cardVariant ?? this.cardVariant,
@@ -446,8 +439,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
       newChapters.remove(id);
     }
     state = state.copyWith(
-      books: [for (final b in state.books) if (!bookIds.contains(b.id)) b],
-      mangas: [for (final m in state.mangas) if (!mangaIds.contains(m.id)) m],
+      books: [
+        for (final b in state.books)
+          if (!bookIds.contains(b.id)) b,
+      ],
+      mangas: [
+        for (final m in state.mangas)
+          if (!mangaIds.contains(m.id)) m,
+      ],
       allMangas: keepAllMangas
           ? null
           : [
@@ -455,9 +454,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
                 if (!mangaIds.contains(m.id)) m,
             ],
       newChapters: newChapters,
-      selectedIds: const {},
-      selectionMode: false,
     );
+    ref.read(librarySelectionProvider.notifier).clear();
     await loadGroups();
   }
 
@@ -472,19 +470,21 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final repos = ref.read(repositoriesProvider);
     await repos.groups.removeItemEverywhere(kind: 'book', itemId: id);
     await repos.books.deleteBook(id);
-    final ids = Set<String>.from(state.selectedIds)..remove('b:$id');
     state = state.copyWith(
-      books: [for (final b in state.books) if (b.id != id) b],
-      selectedIds: ids,
-      selectionMode: ids.isNotEmpty,
+      books: [
+        for (final b in state.books)
+          if (b.id != id) b,
+      ],
     );
+    ref.read(librarySelectionProvider.notifier).remove('b:$id');
     await loadGroups();
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
   Future<void> deleteManga(int id) async {
     final repos = ref.read(repositoriesProvider);
-    final manga = state.mangas.firstWhereOrNull((m) => m.id == id) ??
+    final manga =
+        state.mangas.firstWhereOrNull((m) => m.id == id) ??
         await repos.manga.getMangaById(id);
     if (manga != null) {
       try {
@@ -515,81 +515,36 @@ class LibraryNotifier extends Notifier<LibraryState> {
     await repos.groups.removeItemEverywhere(kind: 'manga', itemId: id);
     await repos.manga.deleteMangaChapters(id);
     await repos.manga.deleteManga(id);
-    final ids = Set<String>.from(state.selectedIds)..remove('m:$id');
     final newChapters = Map<int, int>.from(state.newChapters)..remove(id);
     state = state.copyWith(
-      mangas: [for (final m in state.mangas) if (m.id != id) m],
-      allMangas: [for (final m in state.allMangas) if (m.id != id) m],
+      mangas: [
+        for (final m in state.mangas)
+          if (m.id != id) m,
+      ],
+      allMangas: [
+        for (final m in state.allMangas)
+          if (m.id != id) m,
+      ],
       newChapters: newChapters,
-      selectedIds: ids,
-      selectionMode: ids.isNotEmpty,
     );
+    ref.read(librarySelectionProvider.notifier).remove('m:$id');
     await loadGroups();
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
-  void toggleSelection(String key) {
-    final ids = Set<String>.from(state.selectedIds);
-    bool mode = state.selectionMode;
-    if (ids.contains(key)) {
-      ids.remove(key);
-      if (ids.isEmpty) mode = false;
-    } else {
-      ids.add(key);
-      mode = true;
-    }
-    state = state.copyWith(selectedIds: ids, selectionMode: mode);
-  }
-
-  void clearSelection() {
-    state = state.copyWith(selectedIds: {}, selectionMode: false);
-  }
-
-  void selectAll({
-    bool books = true,
-    bool mangas = true,
-    bool novels = true,
-  }) {
-    final grouped = state.groupedMemberKeys;
-    final ids = <String>{};
-    if (books) {
-      for (final book in state.books) {
-        final key = 'b:${book.id}';
-        if (!grouped.contains(key)) ids.add(key);
-      }
-    }
-    if (mangas) {
-      for (final manga in state.comicMangas) {
-        final key = 'm:${manga.id}';
-        if (!grouped.contains(key)) ids.add(key);
-      }
-    }
-    if (novels) {
-      for (final manga in state.novelMangas) {
-        final key = 'm:${manga.id}';
-        if (!grouped.contains(key)) ids.add(key);
-      }
-    }
-    if (ids.isEmpty ||
-        (state.selectedIds.length == ids.length &&
-            state.selectedIds.containsAll(ids))) {
-      clearSelection();
-      return;
-    }
-    state = state.copyWith(selectedIds: ids, selectionMode: true);
-  }
-
   Future<void> deleteSelected() async {
-    if (state.selectedIds.isEmpty) return;
+    final selected = ref.read(librarySelectionProvider);
+    if (selected.keys.isEmpty) return;
     final repos = ref.read(repositoriesProvider);
-    for (final key in state.selectedIds.toList()) {
+    for (final key in selected.keys.toList()) {
       if (key.startsWith('b:')) {
         final id = int.parse(key.substring(2));
         await repos.groups.removeItemEverywhere(kind: 'book', itemId: id);
         await repos.books.deleteBook(id);
       } else if (key.startsWith('m:')) {
         final id = int.parse(key.substring(2));
-        final manga = state.mangas.firstWhereOrNull((m) => m.id == id) ??
+        final manga =
+            state.mangas.firstWhereOrNull((m) => m.id == id) ??
             await repos.manga.getMangaById(id);
         if (manga != null) {
           try {
@@ -622,17 +577,18 @@ class LibraryNotifier extends Notifier<LibraryState> {
         await repos.manga.deleteManga(id);
       }
     }
-    await _dropItems(state.selectedIds);
+    await _dropItems(selected.keys);
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
   /// Move selected books/manga to the secret shelf (does not delete).
   Future<int> hideSelected() async {
-    if (state.selectedIds.isEmpty) return 0;
+    final selected = ref.read(librarySelectionProvider);
+    if (selected.keys.isEmpty) return 0;
     final repos = ref.read(repositoriesProvider);
     final hiddenBooks = ref.read(hiddenTitlesProvider.notifier);
     var count = 0;
-    for (final key in state.selectedIds.toList()) {
+    for (final key in selected.keys.toList()) {
       if (key.startsWith('b:')) {
         final id = int.tryParse(key.substring(2));
         if (id == null) continue;
@@ -641,7 +597,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
       } else if (key.startsWith('m:')) {
         final id = int.tryParse(key.substring(2));
         if (id == null) continue;
-        final manga = state.mangas.firstWhereOrNull((m) => m.id == id) ??
+        final manga =
+            state.mangas.firstWhereOrNull((m) => m.id == id) ??
             await repos.manga.getMangaById(id);
         if (manga == null) continue;
         if (ViewerFlags.isHidden(manga.viewerFlags)) {
@@ -655,39 +612,36 @@ class LibraryNotifier extends Notifier<LibraryState> {
         count++;
       }
     }
-    await _dropItems(state.selectedIds, keepAllMangas: true);
+    await _dropItems(selected.keys, keepAllMangas: true);
     ref.read(historyRevisionProvider.notifier).bump();
     return count;
   }
 
   Future<int> createGroupFromSelection(String name) async {
-    final keys = state.selectedIds.toList();
+    final keys = ref.read(librarySelectionProvider).keys.toList();
     if (keys.length < 2) {
       throw ArgumentError('Select at least 2 items');
     }
-    final id = await ref.read(repositoriesProvider).groups.createGroup(
-          name: name,
-          memberKeys: keys,
-        );
-    state = state.copyWith(selectedIds: {}, selectionMode: false);
+    final id = await ref
+        .read(repositoriesProvider)
+        .groups
+        .createGroup(name: name, memberKeys: keys);
+    ref.read(librarySelectionProvider.notifier).clear();
     await loadGroups();
     return id;
   }
 
   Future<void> addSelectionToGroup(int groupId) async {
-    final keys = state.selectedIds.toList();
+    final keys = ref.read(librarySelectionProvider).keys.toList();
     if (keys.isEmpty) return;
     await ref.read(repositoriesProvider).groups.addMembers(groupId, keys);
-    state = state.copyWith(selectedIds: {}, selectionMode: false);
+    ref.read(librarySelectionProvider.notifier).clear();
     await loadGroups();
   }
 
   Future<void> addMembersToGroup(int groupId, List<String> memberKeys) async {
     if (memberKeys.isEmpty) return;
-    await ref
-        .read(repositoriesProvider)
-        .groups
-        .addMembers(groupId, memberKeys);
+    await ref.read(repositoriesProvider).groups.addMembers(groupId, memberKeys);
     await loadGroups();
   }
 
