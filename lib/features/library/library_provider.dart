@@ -217,6 +217,24 @@ class LibraryNotifier extends Notifier<LibraryState> {
   static const _keyTypePriority = 'library_type_priority';
   static const _keySimpleMru = 'library_simple_mru';
 
+  /// One-time legacy fixup: stamp `dateFetch` on unopened chapters that were
+  /// inserted without it. It is a DB write pass, so it must not run on every
+  /// library reload.
+  bool _backfilledRecentChapters = false;
+
+  /// Set when a pushed route changed library data (progress, chapters).
+  bool _stale = false;
+
+  /// Mark the library as changed while it is off-screen.
+  void markStale() => _stale = true;
+
+  /// True when a reload is due. Clears the flag.
+  bool consumeStale() {
+    final stale = _stale;
+    _stale = false;
+    return stale;
+  }
+
   /// Cap so the MRU list cannot grow without bound.
   static const _simpleMruCap = 200;
 
@@ -345,7 +363,10 @@ class LibraryNotifier extends Notifier<LibraryState> {
       final mangas = await repos.manga.getMangasInLibrary();
       final categories = await repos.categories.getCategories();
       final groups = await repos.groups.getAllGroups();
-      await repos.manga.backfillRecentNewChapters();
+      if (!_backfilledRecentChapters) {
+        _backfilledRecentChapters = true;
+        await repos.manga.backfillRecentNewChapters();
+      }
       final newChapters = await repos.manga.countNewChaptersByManga();
       final hiddenBooks = await HiddenTitlesPrefs.hiddenBookIds();
       final visibleMangas = [
@@ -388,6 +409,50 @@ class LibraryNotifier extends Notifier<LibraryState> {
     }
   }
 
+  /// Reload groups alone. Group edits do not change books, manga or chapters,
+  /// so they must not trigger a full library reload.
+  Future<void> loadGroups() async {
+    try {
+      final groups = await ref.read(repositoriesProvider).groups.getAllGroups();
+      state = state.copyWith(groups: groups);
+    } catch (_) {
+      // Best-effort: the current group list stays on screen.
+    }
+  }
+
+  /// Drop [keys] from the in-memory lists after a delete or hide, then refresh
+  /// groups only.
+  Future<void> _dropItems(Set<String> keys) async {
+    final bookIds = <int>{};
+    final mangaIds = <int>{};
+    for (final key in keys) {
+      if (key.startsWith('b:')) {
+        final id = int.tryParse(key.substring(2));
+        if (id != null) bookIds.add(id);
+      } else if (key.startsWith('m:')) {
+        final id = int.tryParse(key.substring(2));
+        if (id != null) mangaIds.add(id);
+      }
+    }
+    if (bookIds.isEmpty && mangaIds.isEmpty) return;
+    final newChapters = Map<int, int>.from(state.newChapters);
+    for (final id in mangaIds) {
+      newChapters.remove(id);
+    }
+    state = state.copyWith(
+      books: [for (final b in state.books) if (!bookIds.contains(b.id)) b],
+      mangas: [for (final m in state.mangas) if (!mangaIds.contains(m.id)) m],
+      allMangas: [
+        for (final m in state.allMangas)
+          if (!mangaIds.contains(m.id)) m,
+      ],
+      newChapters: newChapters,
+      selectedIds: const {},
+      selectionMode: false,
+    );
+    await loadGroups();
+  }
+
   Future<int> addBook(Book book) async {
     final repos = ref.read(repositoriesProvider);
     final id = await repos.books.insertBook(book);
@@ -400,8 +465,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     await repos.groups.removeItemEverywhere(kind: 'book', itemId: id);
     await repos.books.deleteBook(id);
     final ids = Set<String>.from(state.selectedIds)..remove('b:$id');
-    state = state.copyWith(selectedIds: ids, selectionMode: ids.isNotEmpty);
-    await loadBooks();
+    state = state.copyWith(
+      books: [for (final b in state.books) if (b.id != id) b],
+      selectedIds: ids,
+      selectionMode: ids.isNotEmpty,
+    );
+    await loadGroups();
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
@@ -439,8 +508,15 @@ class LibraryNotifier extends Notifier<LibraryState> {
     await repos.manga.deleteMangaChapters(id);
     await repos.manga.deleteManga(id);
     final ids = Set<String>.from(state.selectedIds)..remove('m:$id');
-    state = state.copyWith(selectedIds: ids, selectionMode: ids.isNotEmpty);
-    await loadBooks();
+    final newChapters = Map<int, int>.from(state.newChapters)..remove(id);
+    state = state.copyWith(
+      mangas: [for (final m in state.mangas) if (m.id != id) m],
+      allMangas: [for (final m in state.allMangas) if (m.id != id) m],
+      newChapters: newChapters,
+      selectedIds: ids,
+      selectionMode: ids.isNotEmpty,
+    );
+    await loadGroups();
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
@@ -538,8 +614,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         await repos.manga.deleteManga(id);
       }
     }
-    state = state.copyWith(selectedIds: {}, selectionMode: false);
-    await loadBooks();
+    await _dropItems(state.selectedIds);
     ref.read(historyRevisionProvider.notifier).bump();
   }
 
@@ -572,8 +647,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         count++;
       }
     }
-    state = state.copyWith(selectedIds: {}, selectionMode: false);
-    await loadBooks();
+    await _dropItems(state.selectedIds);
     ref.read(historyRevisionProvider.notifier).bump();
     return count;
   }
@@ -588,7 +662,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
           memberKeys: keys,
         );
     state = state.copyWith(selectedIds: {}, selectionMode: false);
-    await loadBooks();
+    await loadGroups();
     return id;
   }
 
@@ -597,7 +671,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (keys.isEmpty) return;
     await ref.read(repositoriesProvider).groups.addMembers(groupId, keys);
     state = state.copyWith(selectedIds: {}, selectionMode: false);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> addMembersToGroup(int groupId, List<String> memberKeys) async {
@@ -606,17 +680,17 @@ class LibraryNotifier extends Notifier<LibraryState> {
         .read(repositoriesProvider)
         .groups
         .addMembers(groupId, memberKeys);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> renameGroup(int groupId, String name) async {
     await ref.read(repositoriesProvider).groups.renameGroup(groupId, name);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> dissolveGroup(int groupId) async {
     await ref.read(repositoriesProvider).groups.dissolveGroup(groupId);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> setGroupReadingOrder(String memberKey, int order) async {
@@ -624,12 +698,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
         .read(repositoriesProvider)
         .groups
         .setReadingOrder(memberKey, order);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> clearGroupReadingOrder(String memberKey) async {
     await ref.read(repositoriesProvider).groups.clearReadingOrder(memberKey);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> reorderGroupMembers(
@@ -640,12 +714,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
         .read(repositoriesProvider)
         .groups
         .reorderMembers(groupId, orderedKeys);
-    await loadBooks();
+    await loadGroups();
   }
 
   Future<void> removeFromGroup(String memberKey) async {
     await ref.read(repositoriesProvider).groups.removeMember(memberKey);
-    await loadBooks();
+    await loadGroups();
   }
 }
 

@@ -65,6 +65,7 @@ import 'hidden_library_screen.dart';
 import 'library_group_modal.dart';
 import 'library_nav_satellite.dart';
 import 'library_provider.dart';
+import 'library_query.dart';
 
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
@@ -80,11 +81,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   bool _importingFile = false;
   /// `null` = home rails; otherwise full grid for that section.
   _LibrarySection? _viewAllSection;
-  _LibrarySort _sort = _LibrarySort.alphabetical;
-  final Map<_LibraryFilter, _FilterMode> _filters = {
-    for (final filter in _LibraryFilter.values) filter: _FilterMode.none,
-  };
-  int? _selectedCategoryId;
+  /// Sort, filters and search text live in [libraryQueryProvider] so a query
+  /// change filters the shelves once, not on every screen rebuild.
+  LibraryQuery get _query => ref.read(libraryQueryProvider);
+  _LibrarySort get _sort => _query.sort;
+  Map<_LibraryFilter, _FilterMode> get _filters => _query.filters;
+  int? get _selectedCategoryId => _query.categoryId;
   final Map<int, String?> _mangaThumbnails = {};
   final LocalSourceWatcher _localWatcher = LocalSourceWatcher();
   bool _localScanBusy = false;
@@ -211,8 +213,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
 
   @override
   void didPopNext() {
-    // A pushed route (e.g. reader) was popped and we're visible again.
-    ref.read(libraryProvider.notifier).loadBooks();
+    // A pushed route (e.g. reader) was popped and we're visible again. Reload
+    // only when that route changed library data: the reader marks the library
+    // stale on a progress save, so a plain back-out costs nothing.
+    final notifier = ref.read(libraryProvider.notifier);
+    if (!notifier.consumeStale()) return;
+    notifier.loadBooks();
     _loadContinue();
   }
 
@@ -429,6 +435,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
     // Simple mode: one vertical list of every title — no rails, no view-all.
     if (provider.isSimpleDisplay) return _simpleBody(context, provider);
     final viewingAll = _viewAllSection != null;
+    final visible = ref.watch(libraryVisibleProvider);
     return RefreshIndicator(
       color: context.colors.accent,
       backgroundColor: context.colors.surface,
@@ -460,10 +467,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
             SliverToBoxAdapter(
               child: _LibraryRailsSection(
                 provider: provider,
-                books: _visibleBooks(provider),
-                novels: _visibleNovels(provider),
-                mangas: _visibleMangas(provider),
-                groups: _uniqueVisibleGroups(provider),
+                books: visible.books,
+                novels: visible.novels,
+                mangas: visible.mangas,
+                groups: visible.groups,
                 mangaThumbnails: _mangaThumbnails,
                 bookCover: _bookCoverProvider,
                 mangaCover: _mangaCoverProvider,
@@ -484,12 +491,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
                   null => 'Library',
                 },
                 countLabel: switch (_viewAllSection) {
-                  _LibrarySection.books =>
-                    '${_visibleBooks(provider).length} titles',
+                  _LibrarySection.books => '${visible.books.length} titles',
                   _LibrarySection.novels =>
-                    '${_visibleNovels(provider).length} titles',
+                    '${visible.novels.length} titles',
                   _LibrarySection.manga =>
-                    '${_visibleMangas(provider).length} titles',
+                    '${visible.mangas.length} titles',
                   null => '',
                 },
                 onBack: _backToRails,
@@ -498,7 +504,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
             if (_viewAllSection == _LibrarySection.books)
               _BookShelf(
                 key: const ValueKey('books-shelf'),
-                books: _visibleBooks(provider),
+                books: visible.books,
                 groups: const [],
                 provider: provider,
                 notifier: ref.read(libraryProvider.notifier),
@@ -514,7 +520,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
             else if (_viewAllSection == _LibrarySection.novels)
               _MangaShelf(
                 key: const ValueKey('novels-shelf'),
-                mangas: _visibleNovels(provider),
+                mangas: visible.novels,
                 groups: const [],
                 provider: provider,
                 notifier: ref.read(libraryProvider.notifier),
@@ -559,7 +565,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
                 ),
               _MangaShelf(
                 key: const ValueKey('manga-shelf'),
-                mangas: _visibleMangas(provider),
+                mangas: visible.mangas,
                 groups: const [],
                 provider: provider,
                 notifier: ref.read(libraryProvider.notifier),
@@ -579,7 +585,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
 
   /// Simple mode: every title in one vertical grid/list (no rails/groups).
   Widget _simpleBody(BuildContext context, LibraryState provider) {
-    final items = _simpleItems(provider);
+    final items = ref.watch(libraryVisibleProvider).simpleItems;
     return RefreshIndicator(
       color: context.colors.accent,
       backgroundColor: context.colors.surface,
@@ -635,99 +641,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
         ],
       ),
     );
-  }
-
-  /// Merged, filtered, sorted list for simple mode:
-  /// type priority → sort → MRU pins on top.
-  /// Grouped titles stay visible — simple mode has no Collections rail.
-  List<_SimpleLibraryItem> _simpleItems(LibraryState provider) {
-    // One search field drives every type in simple mode.
-    final query = _bookSearchCtrl.text.trim().toLowerCase();
-    final typePriority = provider.typePriority;
-    final mruIndex = <String, int>{
-      for (var i = 0; i < provider.simpleMruKeys.length; i++)
-        provider.simpleMruKeys[i]: i,
-    };
-
-    final books = <_SimpleLibraryItem>[];
-    for (final book in provider.books) {
-      if (query.isNotEmpty) {
-        final haystack = [
-          book.title,
-          book.author ?? '',
-          book.genre,
-          book.fileExtension,
-        ].join(' ').toLowerCase();
-        if (!haystack.contains(query)) continue;
-      }
-      if (!_filters.entries.every(
-        (entry) => _matchesFilter(entry.value, _bookMatches(book, entry.key)),
-      )) {
-        continue;
-      }
-      books.add(_SimpleLibraryItem.book(book));
-    }
-
-    final mangaLike = <_SimpleLibraryItem>[];
-    for (final manga in provider.mangas) {
-      final isNovel = provider.isNovelManga(manga);
-      if (query.isNotEmpty) {
-        final haystack = [
-          manga.name,
-          manga.author ?? '',
-          manga.artist ?? '',
-          manga.sourceId,
-          provider.extensionNames[manga.sourceId] ?? '',
-          ...manga.genres,
-          ...manga.alternateTitles,
-        ].join(' ').toLowerCase();
-        if (!haystack.contains(query)) continue;
-      }
-      if (_selectedCategoryId != null &&
-          !manga.categoryIds.contains(_selectedCategoryId)) {
-        continue;
-      }
-      if (!_filters.entries.every(
-        (entry) => _matchesFilter(
-          entry.value,
-          _mangaMatches(provider, manga, entry.key),
-        ),
-      )) {
-        continue;
-      }
-      mangaLike.add(_SimpleLibraryItem.manga(manga, isNovel: isNovel));
-    }
-
-    int typeRank(_SimpleLibraryItem a) => switch (typePriority) {
-      LibraryTypePriority.none => 0,
-      LibraryTypePriority.ebooks => a.isBook ? 0 : 1,
-      LibraryTypePriority.manga => a.isBook || a.isNovel ? 1 : 0,
-      LibraryTypePriority.novels => a.isNovel ? 0 : 1,
-    };
-
-    int sortRank(_SimpleLibraryItem a, _SimpleLibraryItem b) =>
-        switch (_sort) {
-          _LibrarySort.alphabetical => a.sortTitle.compareTo(b.sortTitle),
-          _LibrarySort.author =>
-            (a.sortAuthor).compareTo(b.sortAuthor),
-          _LibrarySort.progress => b.progressValue.compareTo(a.progressValue),
-        };
-
-    final all = [...books, ...mangaLike];
-    all.sort((a, b) {
-      // Recently opened always pin to the top (newest first).
-      final ma = mruIndex[a.memberKey];
-      final mb = mruIndex[b.memberKey];
-      if (ma != null || mb != null) {
-        if (ma == null) return 1;
-        if (mb == null) return -1;
-        return ma.compareTo(mb);
-      }
-      final tr = typeRank(a).compareTo(typeRank(b));
-      if (tr != 0) return tr;
-      return sortRank(a, b);
-    });
-    return all;
   }
 
   ImageProvider? _bookCoverProvider(Book book) {
@@ -980,21 +893,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
           selectedCategoryId: selectedCategoryId,
           onCategoryChanged: (id) {
             setSheetState(() => selectedCategoryId = id);
-            setState(() => _selectedCategoryId = id);
+            ref.read(libraryQueryProvider.notifier).setCategory(id);
           },
-          onQueryChanged: (_) => setState(() {}),
+          onQueryChanged: (value) {
+            final notifier = ref.read(libraryQueryProvider.notifier);
+            if (queryCtrl == _mangaSearchCtrl) {
+              notifier.setMangaQuery(value);
+            } else {
+              notifier.setBookQuery(value);
+            }
+          },
           onFilterChanged: (filter) {
-            final next = switch (filters[filter] ?? _FilterMode.none) {
-              _FilterMode.none => _FilterMode.include,
-              _FilterMode.include => _FilterMode.exclude,
-              _FilterMode.exclude => _FilterMode.none,
-            };
-            setSheetState(() => filters[filter] = next);
-            setState(() => _filters[filter] = next);
+            ref.read(libraryQueryProvider.notifier).toggleFilter(filter);
+            final next = ref.read(libraryQueryProvider).filters;
+            setSheetState(() {
+              filters
+                ..clear()
+                ..addAll(next);
+            });
           },
           onSortChanged: (sort) {
             setSheetState(() => selectedSort = sort);
-            setState(() => _sort = sort);
+            ref.read(libraryQueryProvider.notifier).setSort(sort);
           },
           onTypePriorityChanged: (priority) {
             setSheetState(() => selectedTypePriority = priority);
@@ -1007,214 +927,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
         ),
       ),
     );
-  }
-
-  List<Book> _visibleBooks(LibraryState provider) {
-    final grouped = provider.groupedMemberKeys;
-    final books = provider.books
-        .where((b) => !grouped.contains('b:${b.id}'))
-        .toList();
-    final query = _bookSearchCtrl.text.trim().toLowerCase();
-    final searched = query.isEmpty
-        ? books.toList()
-        : books.where((book) {
-            final haystack = [
-              book.title,
-              book.author ?? '',
-              book.genre,
-              book.fileExtension,
-            ].join(' ').toLowerCase();
-            return haystack.contains(query);
-          }).toList();
-    final filtered = searched
-        .where(
-          (book) => _filters.entries.every(
-            (entry) =>
-                _matchesFilter(entry.value, _bookMatches(book, entry.key)),
-          ),
-        )
-        .toList();
-    filtered.sort(
-      (a, b) => switch (_sort) {
-        _LibrarySort.alphabetical => a.title.toLowerCase().compareTo(
-          b.title.toLowerCase(),
-        ),
-        _LibrarySort.author => (a.author ?? '').toLowerCase().compareTo(
-          (b.author ?? '').toLowerCase(),
-        ),
-        _LibrarySort.progress => b.progress.compareTo(a.progress),
-      },
-    );
-    return filtered;
-  }
-
-  List<Manga> _visibleMangas(LibraryState provider) {
-    final grouped = provider.groupedMemberKeys;
-    final mangas = provider.comicMangas
-        .where((m) => !grouped.contains('m:${m.id}'))
-        .toList();
-    final query = _mangaSearchCtrl.text.trim().toLowerCase();
-    final searched = query.isEmpty
-        ? mangas.toList()
-        : mangas.where((manga) {
-            final haystack = [
-              manga.name,
-              manga.author ?? '',
-              manga.artist ?? '',
-              manga.sourceId,
-              ...manga.genres,
-              ...manga.alternateTitles,
-            ].join(' ').toLowerCase();
-            return haystack.contains(query);
-          }).toList();
-    final inCategory = _selectedCategoryId == null
-        ? searched
-        : searched
-            .where((m) => m.categoryIds.contains(_selectedCategoryId))
-            .toList();
-    final filtered = inCategory
-        .where(
-          (manga) => _filters.entries.every(
-            (entry) =>
-                _matchesFilter(
-                  entry.value,
-                  _mangaMatches(provider, manga, entry.key),
-                ),
-          ),
-        )
-        .toList();
-    filtered.sort(
-      (a, b) => switch (_sort) {
-        _LibrarySort.alphabetical => a.name.toLowerCase().compareTo(
-          b.name.toLowerCase(),
-        ),
-        _LibrarySort.author =>
-          (a.author ?? a.artist ?? '').toLowerCase().compareTo(
-            (b.author ?? b.artist ?? '').toLowerCase(),
-          ),
-        _LibrarySort.progress => b.readingStatus.compareTo(a.readingStatus),
-      },
-    );
-    return filtered;
-  }
-
-  /// Web novels (itemType novel) — own rail / view-all, not under Books.
-  List<Manga> _visibleNovels(LibraryState provider) {
-    final grouped = provider.groupedMemberKeys;
-    final novels = provider.novelMangas
-        .where((m) => !grouped.contains('m:${m.id}'))
-        .toList();
-    final query = _bookSearchCtrl.text.trim().toLowerCase();
-    final searched = query.isEmpty
-        ? novels.toList()
-        : novels.where((manga) {
-            final haystack = [
-              manga.name,
-              manga.author ?? '',
-              manga.artist ?? '',
-              manga.sourceId,
-              provider.extensionNames[manga.sourceId] ?? '',
-              ...manga.genres,
-              ...manga.alternateTitles,
-            ].join(' ').toLowerCase();
-            return haystack.contains(query);
-          }).toList();
-    final filtered = searched
-        .where(
-          (manga) => _filters.entries.every(
-            (entry) =>
-                _matchesFilter(
-                  entry.value,
-                  _mangaMatches(provider, manga, entry.key),
-                ),
-          ),
-        )
-        .toList();
-    filtered.sort(
-      (a, b) => switch (_sort) {
-        _LibrarySort.alphabetical => a.name.toLowerCase().compareTo(
-          b.name.toLowerCase(),
-        ),
-        _LibrarySort.author =>
-          (a.author ?? a.artist ?? '').toLowerCase().compareTo(
-            (b.author ?? b.artist ?? '').toLowerCase(),
-          ),
-        _LibrarySort.progress => b.readingStatus.compareTo(a.readingStatus),
-      },
-    );
-    return filtered;
-  }
-
-  List<LibraryGroupInfo> _visibleBookGroups(LibraryState provider) {
-    final q = _bookSearchCtrl.text.trim().toLowerCase();
-    return provider.groups.where((g) {
-      if (!g.hasBooks) return false;
-      if (q.isEmpty) return true;
-      return g.name.toLowerCase().contains(q);
-    }).toList();
-  }
-
-  List<LibraryGroupInfo> _visibleNovelGroups(LibraryState provider) {
-    final q = _bookSearchCtrl.text.trim().toLowerCase();
-    return provider.groups.where((g) {
-      if (!_groupHasNovels(g, provider)) return false;
-      if (q.isEmpty) return true;
-      return g.name.toLowerCase().contains(q);
-    }).toList();
-  }
-
-  List<LibraryGroupInfo> _visibleMangaGroups(LibraryState provider) {
-    final q = _mangaSearchCtrl.text.trim().toLowerCase();
-    return provider.groups.where((g) {
-      if (!_groupHasComics(g, provider)) return false;
-      if (q.isEmpty) return true;
-      return g.name.toLowerCase().contains(q);
-    }).toList();
-  }
-
-  /// Book + novel + manga groups, deduped (a group can hold both kinds).
-  List<LibraryGroupInfo> _uniqueVisibleGroups(LibraryState provider) {
-    final groups = [
-      ..._visibleBookGroups(provider),
-      ..._visibleNovelGroups(provider),
-      ..._visibleMangaGroups(provider),
-    ];
-    final seen = <int>{};
-    final unique = <LibraryGroupInfo>[];
-    for (final g in groups) {
-      if (seen.add(g.id)) unique.add(g);
-    }
-    return unique;
-  }
-
-  bool _groupHasNovels(LibraryGroupInfo g, LibraryState provider) {
-    for (final m in g.members) {
-      if (!m.isManga) continue;
-      Manga? manga;
-      for (final candidate in provider.mangas) {
-        if (candidate.id == m.itemId) {
-          manga = candidate;
-          break;
-        }
-      }
-      if (manga != null && provider.isNovelManga(manga)) return true;
-    }
-    return false;
-  }
-
-  bool _groupHasComics(LibraryGroupInfo g, LibraryState provider) {
-    for (final m in g.members) {
-      if (!m.isManga) continue;
-      Manga? manga;
-      for (final candidate in provider.mangas) {
-        if (candidate.id == m.itemId) {
-          manga = candidate;
-          break;
-        }
-      }
-      if (manga != null && !provider.isNovelManga(manga)) return true;
-    }
-    return false;
   }
 
   /// Select-all scoped to the visible shelf (books / novels / manga / home).
@@ -1417,32 +1129,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
       onOpenManga: (manga) => _openManga(context, manga),
     );
   }
-
-  bool _bookMatches(Book book, _LibraryFilter filter) => switch (filter) {
-    _LibraryFilter.unread => book.progress <= 0,
-    _LibraryFilter.newlyAdded => book.createdAt.isAfter(
-      DateTime.now().subtract(const Duration(days: 7)),
-    ),
-    _LibraryFilter.newChapters => false,
-  };
-
-  bool _mangaMatches(
-    LibraryState provider,
-    Manga manga,
-    _LibraryFilter filter,
-  ) => switch (filter) {
-    _LibraryFilter.unread => manga.readingStatus == 0,
-    _LibraryFilter.newlyAdded => manga.createdAt.isAfter(
-      DateTime.now().subtract(const Duration(days: 7)),
-    ),
-    _LibraryFilter.newChapters => (provider.newChapters[manga.id] ?? 0) > 0,
-  };
-
-  bool _matchesFilter(_FilterMode mode, bool applies) => switch (mode) {
-    _FilterMode.none => true,
-    _FilterMode.include => applies,
-    _FilterMode.exclude => !applies,
-  };
 
   // ── Dialogs / import ────────────────────────────────────────────────
 
@@ -1966,35 +1652,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   }
 }
 
-/// One row/cell in the simple library list.
-class _SimpleLibraryItem {
-  const _SimpleLibraryItem.book(this.book)
-    : manga = null,
-      isNovel = false;
-
-  const _SimpleLibraryItem.manga(this.manga, {required this.isNovel})
-    : book = null;
-
-  final Book? book;
-  final Manga? manga;
-  final bool isNovel;
-
-  bool get isBook => book != null;
-
-  String get memberKey => isBook ? 'b:${book!.id}' : 'm:${manga!.id}';
-
-  String get sortTitle =>
-      isBook ? book!.title.toLowerCase() : manga!.name.toLowerCase();
-
-  String get sortAuthor {
-    if (isBook) return (book!.author ?? '').toLowerCase();
-    return (manga!.author ?? manga!.artist ?? '').toLowerCase();
-  }
-
-  double get progressValue =>
-      isBook ? book!.progress : manga!.readingStatus.toDouble();
-}
-
 /// Vertical grid/list of mixed books + manga + novels for simple mode.
 class _SimpleLibraryShelf extends StatelessWidget {
   const _SimpleLibraryShelf({
@@ -2010,7 +1667,7 @@ class _SimpleLibraryShelf extends StatelessWidget {
     this.enrichingBookId,
   });
 
-  final List<_SimpleLibraryItem> items;
+  final List<SimpleLibraryItem> items;
   final LibraryState provider;
   final LibraryNotifier notifier;
   final Map<int, String?> mangaThumbnails;
@@ -2399,11 +2056,11 @@ String _novelsSectionSubtitle(LibraryState provider) {
   return '${provider.novelMangas.length} novels';
 }
 
-enum _LibrarySort { alphabetical, author, progress }
-
-enum _LibraryFilter { unread, newlyAdded, newChapters }
-
-enum _FilterMode { none, include, exclude }
+// The shelves' query vocabulary lives in `library_query.dart`; these aliases
+// keep the screen's existing call sites readable.
+typedef _LibrarySort = LibrarySortType;
+typedef _LibraryFilter = LibraryFilterType;
+typedef _FilterMode = LibraryFilterMode;
 
 /// Pins the multiselect header. [LibraryHeader] in selection mode is
 /// 8 + 38 + 12 (padding, action button, padding).

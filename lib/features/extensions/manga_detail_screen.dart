@@ -3576,6 +3576,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
                     color: Colors.white,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ],

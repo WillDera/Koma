@@ -271,6 +271,8 @@ class ReaderNotifier extends Notifier<ReaderState> {
     );
     // Bump the history revision so the History tab refreshes in real time.
     ref.read(historyRevisionProvider.notifier).bump();
+    // Progress changed: the library must reload when the reader is popped.
+    ref.read(libraryProvider.notifier).markStale();
     unawaited(
       ContinueWidgetService.updateFromRepos(ref.read(repositoriesProvider)),
     );

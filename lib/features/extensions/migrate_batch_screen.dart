@@ -221,6 +221,7 @@ class _MigrateBatchScreenState extends ConsumerState<MigrateBatchScreen> {
                         color: Colors.white,
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.none,
                       ),
                     ),
                   ],

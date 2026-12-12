@@ -92,12 +92,22 @@ class _KomaAppState extends ConsumerState<KomaApp> with WidgetsBindingObserver {
           themeMode: theme.isSepia ? ThemeMode.light : theme.themeMode,
           routerConfig: appRouter,
           builder: (context, child) {
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                ?child,
-                if (lockOn && !unlocked) const AppLockOverlay(),
-              ],
+            // MaterialApp's fallback DefaultTextStyle is the intentional
+            // "error" style (red + yellow double underline) shown when a
+            // Text sits outside Material/Scaffold. Overlays and ColoredBox
+            // loading states hit that path. Force a clean default once here
+            // so no screen can regress into the debug underline.
+            final base = Theme.of(context).textTheme.bodyMedium ??
+                const TextStyle();
+            return DefaultTextStyle(
+              style: base.copyWith(decoration: TextDecoration.none),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ?child,
+                  if (lockOn && !unlocked) const AppLockOverlay(),
+                ],
+              ),
             );
           },
         );

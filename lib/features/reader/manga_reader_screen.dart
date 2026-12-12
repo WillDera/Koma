@@ -1105,6 +1105,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     // refresh in real time (the shell-tab screens don't reliably receive
     // RouteAware.didPopNext from this root-level reader route).
     if (mounted) {
+      ref.read(libraryProvider.notifier).markStale();
       ref.read(historyRevisionProvider.notifier).bump();
       unawaited(
         ContinueWidgetService.updateFromRepos(ref.read(repositoriesProvider)),
