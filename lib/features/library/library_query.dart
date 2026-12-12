@@ -120,14 +120,12 @@ class LibraryQueryNotifier extends Notifier<LibraryQuery> {
 
 final libraryQueryProvider =
     NotifierProvider<LibraryQueryNotifier, LibraryQuery>(
-  LibraryQueryNotifier.new,
-);
+      LibraryQueryNotifier.new,
+    );
 
 /// One row/cell in the simple library list.
 class SimpleLibraryItem {
-  const SimpleLibraryItem.book(this.book)
-    : manga = null,
-      isNovel = false;
+  const SimpleLibraryItem.book(this.book) : manga = null, isNovel = false;
 
   const SimpleLibraryItem.manga(this.manga, {required this.isNovel})
     : book = null;
@@ -201,8 +199,10 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
     LibraryFilterType.newChapters => (state.newChapters[manga.id] ?? 0) > 0,
   };
 
-  bool passesFilters(Map<LibraryFilterType, LibraryFilterMode> filters,
-      bool Function(LibraryFilterType) matches) {
+  bool passesFilters(
+    Map<LibraryFilterType, LibraryFilterMode> filters,
+    bool Function(LibraryFilterType) matches,
+  ) {
     for (final entry in filters.entries) {
       if (!modeAllows(entry.value, matches(entry.key))) return false;
     }
@@ -227,8 +227,9 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
   }
   books.sort(
     (a, b) => switch (query.sort) {
-      LibrarySortType.alphabetical =>
-        a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      LibrarySortType.alphabetical => a.title.toLowerCase().compareTo(
+        b.title.toLowerCase(),
+      ),
       LibrarySortType.author => (a.author ?? '').toLowerCase().compareTo(
         (b.author ?? '').toLowerCase(),
       ),
@@ -265,8 +266,9 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
     }
     out.sort(
       (a, b) => switch (query.sort) {
-        LibrarySortType.alphabetical =>
-          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        LibrarySortType.alphabetical => a.name.toLowerCase().compareTo(
+          b.name.toLowerCase(),
+        ),
         LibrarySortType.author =>
           (a.author ?? a.artist ?? '').toLowerCase().compareTo(
             (b.author ?? b.artist ?? '').toLowerCase(),
@@ -298,12 +300,19 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
 
   final groups = <LibraryGroupInfo>[];
   final seenGroups = <int>{};
-  for (final group in state.groups) {
-    final visible = (group.hasBooks && nameMatches(group, bookQuery)) ||
-        (groupHasKind(group, novels: true) && nameMatches(group, bookQuery)) ||
-        (groupHasKind(group, novels: false) && nameMatches(group, mangaQuery));
-    if (visible && seenGroups.add(group.id)) groups.add(group);
+  void addGroups(String query, bool Function(LibraryGroupInfo) inSection) {
+    for (final group in state.groups) {
+      if (!inSection(group)) continue;
+      if (!nameMatches(group, query)) continue;
+      if (seenGroups.add(group.id)) groups.add(group);
+    }
   }
+
+  // Same order as the old three passes: book groups, then novel groups, then
+  // comic groups. A group with several kinds shows once, in the first pass.
+  addGroups(bookQuery, (g) => g.hasBooks);
+  addGroups(bookQuery, (g) => groupHasKind(g, novels: true));
+  addGroups(mangaQuery, (g) => groupHasKind(g, novels: false));
 
   // ── Simple mode list ───────────────────────────────────────────────
   final simpleItems = _buildSimpleItems(

@@ -422,7 +422,13 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
   /// Drop [keys] from the in-memory lists after a delete or hide, then refresh
   /// groups only.
-  Future<void> _dropItems(Set<String> keys) async {
+  ///
+  /// A hidden title stays in [LibraryState.allMangas] so the Updates tab can
+  /// still poll it; only a delete removes it there.
+  Future<void> _dropItems(
+    Set<String> keys, {
+    bool keepAllMangas = false,
+  }) async {
     final bookIds = <int>{};
     final mangaIds = <int>{};
     for (final key in keys) {
@@ -442,10 +448,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     state = state.copyWith(
       books: [for (final b in state.books) if (!bookIds.contains(b.id)) b],
       mangas: [for (final m in state.mangas) if (!mangaIds.contains(m.id)) m],
-      allMangas: [
-        for (final m in state.allMangas)
-          if (!mangaIds.contains(m.id)) m,
-      ],
+      allMangas: keepAllMangas
+          ? null
+          : [
+              for (final m in state.allMangas)
+                if (!mangaIds.contains(m.id)) m,
+            ],
       newChapters: newChapters,
       selectedIds: const {},
       selectionMode: false,
@@ -647,7 +655,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         count++;
       }
     }
-    await _dropItems(state.selectedIds);
+    await _dropItems(state.selectedIds, keepAllMangas: true);
     ref.read(historyRevisionProvider.notifier).bump();
     return count;
   }
