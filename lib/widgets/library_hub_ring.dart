@@ -750,7 +750,7 @@ Future<void> openLibraryHubEntry(
   LibraryHubEntry entry,
 ) async {
   if (entry.book != null) {
-    openBookFromCollection(context, entry.book!.id);
+    openBookDetail(context, entry.book!.id, ref: ref);
     return;
   }
   if (entry.manga != null) {

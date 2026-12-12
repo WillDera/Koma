@@ -202,7 +202,10 @@ class ContinueWidgetService {
       if (ctx == null || !ctx.mounted || item == null) return;
 
       if (item.bookId != null) {
-        openBookFromCollection(ctx, item.bookId!);
+        container
+            .read(libraryProvider.notifier)
+            .noteOpened('b:${item.bookId}');
+        openBookDetail(ctx, item.bookId!);
         return;
       }
       if (item.mangaId != null) {

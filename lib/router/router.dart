@@ -254,13 +254,18 @@ final GoRouter appRouter = GoRouter(
         );
       },
     ),
+    // Deep link: /book/42. Extra is only a fast path for in-app pushes.
     GoRoute(
-      path: '/book-detail',
+      path: '/book/:id',
       name: Routes.bookDetail,
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) {
-        final a = state.extra as BookDetailArgs;
-        return BookDetailScreen(bookId: a.bookId);
+        final extra = state.extra is BookDetailArgs
+            ? state.extra as BookDetailArgs
+            : null;
+        final id =
+            extra?.bookId ?? int.tryParse(state.pathParameters['id'] ?? '');
+        return BookDetailScreen(bookId: id ?? 0);
       },
     ),
     GoRoute(
@@ -325,18 +330,22 @@ final GoRouter appRouter = GoRouter(
         );
       },
     ),
+    // Deep link: /manga?source=…&url=…&title=…. Extra is the in-app fast path.
     GoRoute(
-      path: '/manga-detail',
+      path: '/manga',
       name: Routes.mangaDetail,
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) {
-        final a = state.extra as MangaDetailArgs;
+        final extra = state.extra is MangaDetailArgs
+            ? state.extra as MangaDetailArgs
+            : null;
+        final q = state.uri.queryParameters;
         return MangaDetailScreen(
-          sourceId: a.sourceId,
-          url: a.url,
-          title: a.title,
-          manga: a.manga,
-          memo: a.memo ?? a.manga?.memo,
+          sourceId: extra?.sourceId ?? q['source'] ?? '',
+          url: extra?.url ?? q['url'] ?? '',
+          title: extra?.title ?? q['title'] ?? '',
+          manga: extra?.manga,
+          memo: extra?.memo ?? extra?.manga?.memo,
         );
       },
     ),

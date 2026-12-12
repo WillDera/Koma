@@ -1,6 +1,62 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../theme/tokens/app_motion.dart';
+
+/// The app's page transition, chosen per platform.
+///
+/// - iOS/macOS: the native Cupertino push, so the edge swipe-back works.
+/// - Android: the system predictive-back transition, so the back preview is
+///   not hidden. Older Android falls back inside that builder.
+/// - Desktop: the custom slide.
+///
+/// All routes use [AppMotion.page] going in and [AppMotion.base] back out.
+class KomaPageTransitionsBuilder extends PageTransitionsBuilder {
+  const KomaPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => AppMotion.page;
+
+  @override
+  Duration get reverseTransitionDuration => AppMotion.base;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      return const CupertinoPageTransitionsBuilder().buildTransitions(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const PredictiveBackPageTransitionsBuilder().buildTransitions(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    return const SmoothSlideTransition().buildTransitions(
+      route,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+  }
+}
 
 /// AnymeX-inspired horizontal slide with parallax on the outgoing page.
 /// Curves/durations follow [AppMotion] (MIT-adapted from anymex page_transition).
@@ -60,13 +116,15 @@ class ScaleFadeTransition extends PageTransitionsBuilder {
     return FadeTransition(
       opacity: CurvedAnimation(parent: animation, curve: curve),
       child: ScaleTransition(
-        scale: Tween<double>(begin: 0.92, end: 1.0).animate(
-          CurvedAnimation(parent: animation, curve: curve),
-        ),
+        scale: Tween<double>(
+          begin: 0.92,
+          end: 1.0,
+        ).animate(CurvedAnimation(parent: animation, curve: curve)),
         child: FadeTransition(
-          opacity: Tween<double>(begin: 1.0, end: 0.8).animate(
-            CurvedAnimation(parent: secondaryAnimation, curve: curve),
-          ),
+          opacity: Tween<double>(
+            begin: 1.0,
+            end: 0.8,
+          ).animate(CurvedAnimation(parent: secondaryAnimation, curve: curve)),
           child: ScaleTransition(
             scale: Tween<double>(begin: 1.0, end: 1.05).animate(
               CurvedAnimation(parent: secondaryAnimation, curve: curve),
@@ -145,8 +203,8 @@ Route<T> scaleFadeRoute<T>(Widget page) {
 /// Fast horizontal slide [PageRouteBuilder] (You hub, snippets, etc.).
 Route<T> smoothSlideRoute<T>(Widget page) {
   return PageRouteBuilder<T>(
-    transitionDuration: AppMotion.base,
-    reverseTransitionDuration: AppMotion.fast,
+    transitionDuration: AppMotion.page,
+    reverseTransitionDuration: AppMotion.base,
     pageBuilder: (_, animation, secondaryAnimation) => page,
     transitionsBuilder: (context, animation, secondaryAnimation, child) =>
         smoothSlidePageTransition(

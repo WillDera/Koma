@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
@@ -11,17 +13,16 @@ import '../../core/models/chapter.dart';
 import '../../core/providers.dart';
 import '../../core/services/hidden_titles_prefs.dart';
 import '../../router/book_navigation.dart';
+import '../../router/router.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/theme_provider.dart';
 import '../../theme/tokens/app_spacing.dart';
 import '../../theme/tokens/app_type.dart';
 import '../../widgets/animated_press.dart';
-import '../../widgets/book_cover.dart';
 import '../../widgets/dialog_sheet.dart';
+import '../../widgets/icon_button_round.dart';
 import '../../widgets/premium_button.dart';
 import '../../widgets/progress_ring.dart';
 import '../../widgets/recommendations_rail.dart';
-import '../../widgets/screen_chrome.dart';
 import '../../widgets/toast.dart';
 import '../../core/recommendations/recommendation_providers.dart';
 import 'package:recommendation_engine/recommendation_engine.dart'
@@ -38,107 +39,26 @@ class BookDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final book = ref.watch(bookDetailStreamProvider(bookId));
     final chapters = ref.watch(bookChaptersStreamProvider(bookId));
-    final c = context.colors;
     final loadedBook = book.asData?.value;
     final loadedChapters = chapters.asData?.value ?? const <Chapter>[];
 
-    return Scaffold(
-      backgroundColor: c.bg,
-      appBar: AppBar(
-        backgroundColor: c.bg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: c.textPrimary,
-        elevation: 0,
-        title: Text(
-          book.maybeWhen(
-            data: (value) => value?.title.trim().isNotEmpty == true
-                ? value!.title
-                : 'Book details',
-            orElse: () => 'Book details',
-          ),
-          style: TextStyle(
-            color: c.textPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: book.maybeWhen(
-          data: (value) {
-            if (value == null) return const <Widget>[];
-            final id = value.id;
-            final isHidden =
-                ref.watch(hiddenTitlesProvider).isBookHidden(id);
-            return [
-              PopupMenuButton<String>(
-                icon: Icon(Icons.more_vert_rounded, color: c.textPrimary),
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'edit':
-                      editBookInfo(context, ref, value);
-                    case 'share':
-                      shareBookFile(context, value);
-                    case 'export':
-                      exportEbooksToPickedFolder(context, books: [value]);
-                    case 'hide':
-                      await ref
-                          .read(hiddenTitlesProvider.notifier)
-                          .setBookHidden(id, !isHidden);
-                      ref.read(libraryProvider.notifier).loadBooks();
-                      ref.read(historyRevisionProvider.notifier).bump();
-                      if (!context.mounted) return;
-                      StashToast.show(
-                        context,
-                        message: isHidden
-                            ? 'Title visible in library again'
-                            : 'Hidden — long-press your Library title and unlock to open',
-                        icon: isHidden
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                      );
-                      if (!isHidden && Navigator.of(context).canPop()) {
-                        Navigator.of(context).pop();
-                      }
-                  }
-                },
-                itemBuilder: (ctx) => [
-                  const PopupMenuItem(
-                    value: 'edit',
-                    child: Text('Edit info'),
-                  ),
-                  if (value.filePath?.trim().isNotEmpty == true)
-                    const PopupMenuItem(
-                      value: 'share',
-                      child: Text('Share'),
-                    ),
-                  if (value.filePath?.trim().isNotEmpty == true)
-                    const PopupMenuItem(
-                      value: 'export',
-                      child: Text('Export to folder'),
-                    ),
-                  PopupMenuItem(
-                    value: 'hide',
-                    child: Text(isHidden ? 'Unhide' : 'Hide'),
-                  ),
-                ],
-              ),
-            ];
-          },
-          orElse: () => const <Widget>[],
-        ),
+    // The header art runs under the status bar; keep the icons light there.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
       ),
-      body: ScreenBackdrop(
-        child: book.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => _MessageState(
+      child: Scaffold(
+        backgroundColor: context.colors.bg,
+        body: book.when(
+          loading: () => const _LoadingPage(),
+          error: (error, _) => _MessagePage(
             icon: Icons.error_outline_rounded,
-            title: 'Couldn’t load this book',
+            title: 'Couldn\u2019t load this book',
             message: '$error',
           ),
           data: (value) {
             if (value == null) {
-              return const _MessageState(
+              return const _MessagePage(
                 icon: Icons.menu_book_outlined,
                 title: 'Book unavailable',
                 message: 'This book is no longer in your library.',
@@ -159,24 +79,99 @@ class BookDetailScreen extends ConsumerWidget {
             );
           },
         ),
-      ),
-      bottomNavigationBar: loadedBook == null
-          ? null
-          : _StickyReadBar(
-              label: 'Continue',
-              onPressed: () => openBookReader(
-                context,
-                bookId: loadedBook.id,
-                chapterId: savedChapterId(
-                  loadedChapters,
-                  loadedBook.currentChapterIndex,
+        bottomNavigationBar: loadedBook == null
+            ? null
+            : _StickyReadBar(
+                label: 'Continue',
+                onPressed: () => openBookReader(
+                  context,
+                  bookId: loadedBook.id,
+                  chapterId: savedChapterId(
+                    loadedChapters,
+                    loadedBook.currentChapterIndex,
+                  ),
+                  fileExtension: loadedBook.fileExtension,
+                  initialPage: loadedBook.fileExtension.toLowerCase() == 'pdf'
+                      ? loadedBook.currentChapterIndex
+                      : null,
                 ),
-                fileExtension: loadedBook.fileExtension,
-                initialPage: loadedBook.fileExtension.toLowerCase() == 'pdf'
-                    ? loadedBook.currentChapterIndex
-                    : null,
               ),
-            ),
+      ),
+    );
+  }
+}
+
+/// Back to wherever the book was opened from, else the Library tab. Used when
+/// the route is the first entry (deep link) and there is nothing to pop.
+void _backToLibrary(BuildContext context) {
+  if (context.canPop()) {
+    context.pop();
+    return;
+  }
+  context.goNamed(Routes.library);
+}
+
+/// Error / empty state with its own back bar, because the page has no AppBar.
+class _MessagePage extends StatelessWidget {
+  const _MessagePage({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        children: [
+          const _BackBar(),
+          Expanded(
+            child: _MessageState(icon: icon, title: title, message: message),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Back bar shared by the loading and message states (the page has no AppBar).
+class _BackBar extends StatelessWidget {
+  const _BackBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: IconButtonRound(
+          icon: Icons.arrow_back_ios_new_rounded,
+          size: 40,
+          variant: IconButtonVariant.tonal,
+          tooltip: 'Back',
+          onPressed: () => _backToLibrary(context),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadingPage extends StatelessWidget {
+  const _LoadingPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SafeArea(
+      child: Column(
+        children: [
+          _BackBar(),
+          Expanded(child: Center(child: CircularProgressIndicator())),
+        ],
+      ),
     );
   }
 }
@@ -197,7 +192,6 @@ class _DetailBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final theme = ref.watch(themeProvider);
     final progress = book.progress.clamp(0.0, 1.0);
     final currentPosition = chapters.isEmpty
         ? 'No saved chapter'
@@ -218,10 +212,18 @@ class _DetailBody extends ConsumerWidget {
 
     return CustomScrollView(
       slivers: [
+        // Same cover-forward header as manga detail: full-bleed art, gradient,
+        // back, overflow and the title over the image.
+        SliverToBoxAdapter(
+          child: _BookHeroHeader(
+            book: book,
+            onBack: () => _backToLibrary(context),
+          ),
+        ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.xl,
-            AppSpacing.xl,
+            AppSpacing.lg,
             AppSpacing.xl,
             0,
           ),
@@ -229,37 +231,6 @@ class _DetailBody extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: SizedBox(
-                    width: 168,
-                    child: Hero(
-                      tag: 'book-cover-${book.id}',
-                      child: BookCover(
-                        book: book,
-                        variant: BookCoverVariant.hero,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xxl),
-                Text(
-                  book.title,
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: c.textPrimary,
-                    fontFamily: theme.uiFontFamily,
-                    height: 1.15,
-                  ),
-                ),
-                if (book.author?.trim().isNotEmpty == true) ...[
-                  const SizedBox(height: AppSpacing.sm),
-                  Text(
-                    book.author!.trim(),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(color: c.textSecondary),
-                  ),
-                ],
-                const SizedBox(height: AppSpacing.lg),
                 Text(
                   currentPosition,
                   style: AppType.labelCaps(color: c.textTertiary),
@@ -428,6 +399,201 @@ class _DetailBody extends ConsumerWidget {
   }
 }
 
+/// Full-bleed book cover header used by the detail page.
+class _BookHeroHeader extends ConsumerWidget {
+  const _BookHeroHeader({required this.book, required this.onBack});
+
+  final Book book;
+  final VoidCallback onBack;
+
+  static const double _headerHeight = 250;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final coverPath = book.coverPath;
+    final cacheWidth =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(320, 1440);
+    final author = book.author?.trim() ?? '';
+    final format = book.fileExtension.replaceFirst('.', '').trim();
+    final progress = (book.progress.clamp(0.0, 1.0) * 100).round();
+    return SizedBox(
+      height: topInset + _headerHeight,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (coverPath != null && coverPath.isNotEmpty)
+            Image.file(
+              File(coverPath),
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              cacheWidth: cacheWidth,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => ColoredBox(color: c.surfaceMuted),
+            )
+          else
+            ColoredBox(color: c.surfaceMuted),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.55),
+                  Colors.black.withValues(alpha: 0.15),
+                  Colors.black.withValues(alpha: 0.78),
+                  c.bg,
+                ],
+                stops: const [0.0, 0.35, 0.75, 1.0],
+              ),
+            ),
+          ),
+          Positioned(
+            top: topInset + 4,
+            left: 8,
+            right: 8,
+            child: Row(
+              children: [
+                IconButtonRound(
+                  icon: Icons.arrow_back_ios_new_rounded,
+                  size: 40,
+                  variant: IconButtonVariant.filled,
+                  backgroundColor: Colors.black.withValues(alpha: 0.35),
+                  iconColor: Colors.white,
+                  tooltip: 'Back',
+                  onPressed: onBack,
+                ),
+                const Spacer(),
+                _BookOverflowButton(book: book),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 18,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  book.title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                    height: 1.15,
+                  ),
+                ),
+                if (author.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (format.isNotEmpty)
+                      _HeroChip(label: format.toUpperCase()),
+                    _HeroChip(label: '$progress% read'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroChip extends StatelessWidget {
+  const _HeroChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: AppSpacing.brXs,
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(color: Colors.white70, fontSize: 11),
+      ),
+    );
+  }
+}
+
+/// Overflow menu for the detail header. Moved out of the old AppBar so the
+/// page has the same chrome as manga detail.
+class _BookOverflowButton extends ConsumerWidget {
+  const _BookOverflowButton({required this.book});
+
+  final Book book;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final id = book.id;
+    final isHidden = ref.watch(hiddenTitlesProvider).isBookHidden(id);
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+      color: context.colors.surface,
+      onSelected: (v) async {
+        switch (v) {
+          case 'edit':
+            editBookInfo(context, ref, book);
+          case 'share':
+            shareBookFile(context, book);
+          case 'export':
+            exportEbooksToPickedFolder(context, books: [book]);
+          case 'hide':
+            await ref
+                .read(hiddenTitlesProvider.notifier)
+                .setBookHidden(id, !isHidden);
+            ref.read(libraryProvider.notifier).loadBooks();
+            ref.read(historyRevisionProvider.notifier).bump();
+            if (!context.mounted) return;
+            StashToast.show(
+              context,
+              message: isHidden
+                  ? 'Title visible in library again'
+                  : 'Hidden — long-press your Library title and unlock to open',
+              icon: isHidden
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            );
+            if (!isHidden && context.canPop()) context.pop();
+        }
+      },
+      itemBuilder: (ctx) => [
+        const PopupMenuItem(value: 'edit', child: Text('Edit info')),
+        if (book.filePath?.trim().isNotEmpty == true)
+          const PopupMenuItem(value: 'share', child: Text('Share')),
+        if (book.filePath?.trim().isNotEmpty == true)
+          const PopupMenuItem(value: 'export', child: Text('Export to folder')),
+        PopupMenuItem(value: 'hide', child: Text(isHidden ? 'Unhide' : 'Hide')),
+      ],
+    );
+  }
+}
+
 /// Kenji sticky stadium Read / Continue bar.
 class _StickyReadBar extends StatelessWidget {
   const _StickyReadBar({required this.label, required this.onPressed});
@@ -559,13 +725,16 @@ class _EditBookInfoFormState extends ConsumerState<_EditBookInfoForm> {
     setState(() => _saving = true);
     try {
       final author = _author.text.trim();
-      await ref.read(repositoriesProvider).books.updateBookInfo(
-        id: widget.book.id,
-        title: title,
-        author: author.isEmpty ? null : author,
-        genre: _genres.text.trim(),
-        description: _description.text.trim(),
-      );
+      await ref
+          .read(repositoriesProvider)
+          .books
+          .updateBookInfo(
+            id: widget.book.id,
+            title: title,
+            author: author.isEmpty ? null : author,
+            genre: _genres.text.trim(),
+            description: _description.text.trim(),
+          );
       await ref.read(libraryProvider.notifier).loadBooks();
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -609,9 +778,7 @@ class _EditBookInfoFormState extends ConsumerState<_EditBookInfoForm> {
         TextField(
           controller: _genres,
           textCapitalization: TextCapitalization.words,
-          decoration: deco('Genres').copyWith(
-            hintText: 'Comma-separated',
-          ),
+          decoration: deco('Genres').copyWith(hintText: 'Comma-separated'),
         ),
         const SizedBox(height: AppSpacing.lg),
         TextField(

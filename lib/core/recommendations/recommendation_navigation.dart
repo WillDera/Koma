@@ -19,7 +19,7 @@ Future<void> openRecommendationItem(
   if (id != null && id.startsWith('book:')) {
     final bookId = int.tryParse(id.substring(5));
     if (bookId != null) {
-      openBookFromCollection(context, bookId);
+      openBookDetail(context, bookId, ref: ref);
       return;
     }
   }
@@ -30,6 +30,7 @@ Future<void> openRecommendationItem(
       final manga =
           await ref.read(repositoriesProvider).manga.getMangaById(mangaId);
       if (manga == null || !context.mounted) return;
+      ref.read(libraryProvider.notifier).noteOpened('m:${manga.id}');
       context.pushNamed(
         Routes.mangaDetail,
         extra: (

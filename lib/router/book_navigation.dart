@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/providers.dart';
 import 'router.dart';
 
 export 'book_navigation_policy.dart';
 
-/// Opens collection-level book metadata consistently across library/history.
+/// Opens the book detail page from any surface: library, history, search,
+/// recommendations, the continue widget.
 ///
-/// The detail screen itself decides whether to show persisted sections. Its
-/// Read/Continue action always opens the reader, including for books with no
-/// usable section structure.
-void openBookFromCollection(BuildContext context, int bookId) {
-  context.pushNamed(Routes.bookDetail, extra: (bookId: bookId));
+/// Pass [ref] so the title is remembered as recently opened. Callers without
+/// a provider scope (background services) can omit it.
+void openBookDetail(BuildContext context, int bookId, {WidgetRef? ref}) {
+  ref?.read(libraryProvider.notifier).noteOpened('b:$bookId');
+  context.pushNamed(
+    Routes.bookDetail,
+    pathParameters: {'id': '$bookId'},
+    extra: (bookId: bookId),
+  );
 }
 
 /// Opens the existing reader with an optional real persisted chapter target.

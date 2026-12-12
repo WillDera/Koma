@@ -10,8 +10,7 @@ import '../../router/router.dart';
 /// Open a stored book from any library surface, and remember it as recently
 /// opened so simple mode can pin it.
 void openLibraryBook(WidgetRef ref, BuildContext context, int bookId) {
-  ref.read(libraryProvider.notifier).noteOpened('b:$bookId');
-  openBookFromCollection(context, bookId);
+  openBookDetail(context, bookId, ref: ref);
 }
 
 /// Open a manga detail page from any library surface.

@@ -39,6 +39,7 @@ import '../../core/utils/continue_chapter.dart';
 import '../../core/utils/image_cache.dart';
 import '../../core/utils/image_headers.dart';
 import '../../core/utils/json_coerce.dart';
+import '../../app.dart' show routeObserver;
 import '../../router/router.dart';
 import '../../features/reader/reader_settings_sheet.dart';
 import '../../theme/app_theme.dart';
@@ -116,7 +117,8 @@ class MangaDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<MangaDetailScreen> createState() => _MangaDetailScreenState();
 }
 
-class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
+class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
+    with RouteAware {
   /// Shared process-scoped services — never construct a fresh KeiyoushiService
   /// (its init path hits getDalvikPort / a TCP probe).
   KeiyoushiService get _keiyoushi => ref.read(keiyoushiServiceProvider);
@@ -149,6 +151,10 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
   /// False until [prepareFor] runs after the first frame. Prevents painting
   /// the previous manga from the global provider before this screen binds.
   bool _sessionReady = false;
+
+  /// True while the reader for this title is open. Used to merge the saved
+  /// chapter flags exactly once when the reader closes.
+  bool _readerOpen = false;
 
   static const _keySortMode = 'manga_chapter_sort_mode';
 
@@ -285,6 +291,35 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
       _loadSortMode();
       _init();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    // Stop in-flight loads from writing after the screen is gone.
+    _loadGen++;
+    super.dispose();
+  }
+
+  @override
+  void didPopNext() {
+    // A second detail opened from this one took the shared provider. Rebind so
+    // this screen shows its own title again instead of the other one.
+    if (!_isCurrentBinding) {
+      _init();
+      return;
+    }
+    if (_readerOpen) {
+      _readerOpen = false;
+      unawaited(_syncLocalChapterState());
+    }
   }
 
   Future<void> _init() async {
@@ -2408,6 +2443,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
     final isNovel = (ext?.itemType ?? '').toLowerCase() == 'novel';
     if (!mounted) return;
 
+    _readerOpen = true;
     if (isNovel) {
       final NovelReaderArgs novelArgs = (
         mangaId: detail.mangaId,
@@ -2431,46 +2467,60 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
       );
       await context.pushNamed(Routes.mangaReader, extra: mangaArgs);
     }
-    if (detail.mangaId != null && mounted) {
-      final repos = ref.read(repositoriesProvider);
-      final localChs = await repos.manga.getMangaChapters(detail.mangaId!);
-      final chMapNorm = <String, Map<String, dynamic>>{};
-      for (final lc in localChs) {
-        chMapNorm[_normalizeUrl(lc.url)] = {
-          'is_read': lc.isRead,
-          'last_page_read': lc.lastPageRead,
-          'scroll_position': lc.scrollPosition,
-          'is_downloaded': lc.isDownloaded,
-          'is_opened': lc.isOpened,
-          'is_bookmarked': lc.isBookmarked,
-          'date_fetch': lc.dateFetch,
-        };
-      }
-      final latest = ref.read(mangaDetailProvider);
-      final merged = latest.chapters.map((row) {
-        final u = _normalizeUrl(row['url'] as String? ?? '');
-        final local = chMapNorm[u];
-        final cleaned = Map<String, dynamic>.from(row)
-          ..remove('is_read')
-          ..remove('last_page_read')
-          ..remove('scroll_position')
-          ..remove('is_downloaded')
-          ..remove('is_opened')
-          ..remove('is_bookmarked')
-          ..remove('date_fetch')
-          ..remove('read_at');
-        if (local != null) cleaned.addAll(local);
-        return cleaned;
-      }).toList();
-      final chMapRebuilt = <String, Map<String, dynamic>>{};
-      for (final lc in localChs) {
-        chMapRebuilt[lc.url] = chMapNorm[_normalizeUrl(lc.url)]!;
-      }
-      final notifier = ref.read(mangaDetailProvider.notifier);
-      notifier
-        ..setChapters(merged)
-        ..setLocalChapters(chMapRebuilt);
+    if (!mounted) return;
+    // didPopNext merges as the reader closes. This covers the case where the
+    // observer did not see the pop.
+    if (_readerOpen) {
+      _readerOpen = false;
+      await _syncLocalChapterState();
     }
+  }
+
+  /// Copy the saved read / download flags from the database into the visible
+  /// chapter rows. Runs when the reader closes.
+  Future<void> _syncLocalChapterState() async {
+    final detail = ref.read(mangaDetailProvider);
+    final mangaId = detail.mangaId;
+    if (mangaId == null || !mounted || !_isCurrentBinding) return;
+    final repos = ref.read(repositoriesProvider);
+    final localChs = await repos.manga.getMangaChapters(mangaId);
+    if (!mounted || !_isCurrentBinding) return;
+    final chMapNorm = <String, Map<String, dynamic>>{};
+    for (final lc in localChs) {
+      chMapNorm[_normalizeUrl(lc.url)] = {
+        'is_read': lc.isRead,
+        'last_page_read': lc.lastPageRead,
+        'scroll_position': lc.scrollPosition,
+        'is_downloaded': lc.isDownloaded,
+        'is_opened': lc.isOpened,
+        'is_bookmarked': lc.isBookmarked,
+        'date_fetch': lc.dateFetch,
+      };
+    }
+    final latest = ref.read(mangaDetailProvider);
+    final merged = latest.chapters.map((row) {
+      final u = _normalizeUrl(row['url'] as String? ?? '');
+      final local = chMapNorm[u];
+      final cleaned = Map<String, dynamic>.from(row)
+        ..remove('is_read')
+        ..remove('last_page_read')
+        ..remove('scroll_position')
+        ..remove('is_downloaded')
+        ..remove('is_opened')
+        ..remove('is_bookmarked')
+        ..remove('date_fetch')
+        ..remove('read_at');
+      if (local != null) cleaned.addAll(local);
+      return cleaned;
+    }).toList();
+    final chMapRebuilt = <String, Map<String, dynamic>>{};
+    for (final lc in localChs) {
+      chMapRebuilt[lc.url] = chMapNorm[_normalizeUrl(lc.url)]!;
+    }
+    final notifier = ref.read(mangaDetailProvider.notifier);
+    notifier
+      ..setChapters(merged)
+      ..setLocalChapters(chMapRebuilt);
   }
 
   Future<void> _onOverflowSelected(String value) async {
@@ -2878,6 +2928,15 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
       );
     }
 
+    if (!_isCurrentBinding) {
+      // Another detail screen owns the shared state right now (for example
+      // while it is popping back to this one).
+      return Scaffold(
+        backgroundColor: c.bg,
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     final detail = ref.watch(mangaDetailProvider);
     final filteredChapters = _sortedChapters(
       detail.chapters
@@ -2985,6 +3044,8 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen> {
                     onBack: () {
                       if (context.canPop()) {
                         context.pop();
+                      } else {
+                        context.goNamed(Routes.library);
                       }
                     },
                     overflowButton: PopupMenuButton<String>(
@@ -4557,21 +4618,15 @@ class _HeroSection extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Hero(
-                  tag: 'manga-thumbnail-$sourceId-$url',
-                  child: Material(
-                    color: Colors.transparent,
-                    child: Text(
-                      title,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.w600,
-                        height: 1.15,
-                      ),
-                    ),
+                Text(
+                  title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                    height: 1.15,
                   ),
                 ),
                 const SizedBox(height: 10),

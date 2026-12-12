@@ -253,7 +253,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                               group: g,
                               mangaThumbnails: _mangaThumbnails,
                               onOpenBook: (book) =>
-                                  openBookFromCollection(context, book.id),
+                                  openBookDetail(context, book.id, ref: ref),
                               onOpenManga: (manga) {
                                 context.pushNamed(
                                   Routes.mangaDetail,

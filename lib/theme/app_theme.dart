@@ -296,7 +296,7 @@ class AppTheme {
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           for (final platform in TargetPlatform.values)
-            platform: const SmoothSlideTransition(),
+            platform: const KomaPageTransitionsBuilder(),
         },
       ),
       splashFactory: InkSparkle.splashFactory,
@@ -578,6 +578,7 @@ class KomaColors extends ThemeExtension<KomaColors> {
   final Color bgElevated;
   final Color surface;
   final Color surfaceMuted;
+
   /// Header/action icon button well (Figma `#1e1e2a` / `#e8e8f0`).
   final Color iconWell;
   final Color border;

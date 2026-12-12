@@ -223,7 +223,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> with RouteAware {
 
   void _openEntry(_HistoryEntry entry) {
     if (entry.book != null) {
-      openBookFromCollection(context, entry.book!.id);
+      openBookDetail(context, entry.book!.id, ref: ref);
       return;
     }
     final manga = entry.manga!.manga;

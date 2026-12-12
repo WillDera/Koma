@@ -1153,7 +1153,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                           ? FileImage(File(path))
                           : null,
                       variant: LibraryCardVariant.grid,
-                      onTap: () => openBookFromCollection(context, book.id),
+                      onTap: () => openBookDetail(context, book.id, ref: ref),
                     ),
                   ),
                 );
