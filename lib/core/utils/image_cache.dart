@@ -6,6 +6,12 @@ import '../models/manga.dart';
 import 'cached_network.dart';
 import 'custom_extended_image_provider.dart';
 
+/// Decode width (physical px) for manga covers shown in library grids,
+/// rails, and group stacks. One shared width → one [ImageCache] key per
+/// cover no matter which surface displays it, so scrolling between rails
+/// and the grid never re-decodes.
+const int kMangaCoverDecodeWidth = 240;
+
 /// Returns an [ImageProvider] for a cover URL decoded at thumbnail size.
 ///
 /// - Local / `file://` paths → [FileImage] (CBZ covers).
@@ -24,7 +30,7 @@ ImageProvider cachedCover(
     if (width != null || height != null) {
       return ResizeImage(fileImage, width: width, height: height);
     }
-    return ResizeImage(fileImage, width: 600);
+    return ResizeImage(fileImage, width: kMangaCoverDecodeWidth);
   }
 
   // Network: keep the previous sized-thumbnail path (ResizeImage + custom
@@ -41,10 +47,22 @@ ImageProvider cachedCover(
       height: height,
     );
   }
-  return coverProvider(url, headers: headers);
+  // Default: same decode width as manga cards so grid/rails/list share
+  // one cache entry instead of thrashing between full-res and thumbs.
+  return ResizeImage(
+    CustomExtendedNetworkImageProvider(
+      url,
+      headers: headers,
+      showCloudFlareError: true,
+    ),
+    width: kMangaCoverDecodeWidth,
+  );
 }
 
 /// Prefer custom cover → cached thumbnail → [Manga.imageUrl] (local or remote).
+///
+/// All paths decode at [kMangaCoverDecodeWidth] so every surface shares a
+/// single [ImageCache] entry per cover.
 ImageProvider? mangaCoverProvider(
   Manga manga, {
   String? localThumbPath,
@@ -52,11 +70,11 @@ ImageProvider? mangaCoverProvider(
 }) {
   final custom = manga.customCoverPath?.trim();
   if (custom != null && custom.isNotEmpty && File(custom).existsSync()) {
-    return ResizeImage(FileImage(File(custom)), width: 600);
+    return ResizeImage(FileImage(File(custom)), width: kMangaCoverDecodeWidth);
   }
   final thumb = localThumbPath?.trim();
   if (thumb != null && thumb.isNotEmpty && File(thumb).existsSync()) {
-    return ResizeImage(FileImage(File(thumb)), width: 600);
+    return ResizeImage(FileImage(File(thumb)), width: kMangaCoverDecodeWidth);
   }
   final url = manga.imageUrl?.trim();
   if (url == null || url.isEmpty) return null;

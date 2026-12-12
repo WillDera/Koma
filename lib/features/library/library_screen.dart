@@ -31,7 +31,6 @@ import '../../core/services/android_storage_access.dart';
 import '../../core/services/user_profile.dart';
 import '../../widgets/toast.dart';
 import '../../core/services/web_scraper_service.dart';
-import '../../core/utils/benchmark_logger.dart';
 import '../../core/utils/image_cache.dart';
 import '../../core/utils/image_headers.dart';
 import '../../router/book_navigation.dart';
@@ -734,7 +733,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
   ImageProvider? _bookCoverProvider(Book book) {
     final path = book.coverPath;
     if (path != null && path.isNotEmpty && File(path).existsSync()) {
-      return ResizeImage(FileImage(File(path)), width: 600);
+      return ResizeImage(FileImage(File(path)), width: kMangaCoverDecodeWidth);
     }
     return null;
   }
@@ -2950,13 +2949,9 @@ class _BookShelf extends StatelessWidget {
         ),
       );
     }
-    final sw = Stopwatch()..start();
-    late final Widget result;
-    // Card style is the source of truth (layout sheet). List style uses a
-    // vertical shelf; everything else uses the column grid.
     if (provider.cardVariant != LibraryCardVariant.list) {
       final variant = provider.cardVariant;
-      result = SliverPadding(
+      return SliverPadding(
         padding: CatalogCardLayout.paddingFor(variant),
         sliver: SliverGrid(
           gridDelegate: CatalogCardLayout.gridDelegate(
@@ -2974,13 +2969,8 @@ class _BookShelf extends StatelessWidget {
           ),
         ),
       );
-      BenchmarkLogger.log(
-        'book_shelf_build',
-        'variant=${variant.name} cols=${provider.gridColumns} count=$_total elapsed=${sw.elapsedMicroseconds}us',
-      );
-      return result;
     }
-    result = SliverPadding(
+    return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverList(
         delegate: SliverChildBuilderDelegate((ctx, index) {
@@ -2994,11 +2984,6 @@ class _BookShelf extends StatelessWidget {
         }, childCount: _total * 2 - 1),
       ),
     );
-    BenchmarkLogger.log(
-      'book_shelf_build',
-      'variant=list count=$_total elapsed=${sw.elapsedMicroseconds}us',
-    );
-    return result;
   }
 
   Widget _tile(BuildContext context, int i, LibraryCardVariant variant) {
@@ -3053,7 +3038,7 @@ class _BookShelf extends StatelessWidget {
             memberKey: m.memberKey,
             readingOrder: m.readingOrder,
             image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? ResizeImage(FileImage(File(path)), width: 600)
+                ? ResizeImage(FileImage(File(path)), width: kMangaCoverDecodeWidth)
                 : null,
             badge: ext.isNotEmpty ? ext.toUpperCase() : null,
           ),
@@ -3128,11 +3113,9 @@ class _MangaShelf extends StatelessWidget {
         ),
       );
     }
-    final sw = Stopwatch()..start();
-    late final Widget result;
     if (provider.cardVariant != LibraryCardVariant.list) {
       final variant = provider.cardVariant;
-      result = SliverPadding(
+      return SliverPadding(
         padding: CatalogCardLayout.paddingFor(variant),
         sliver: SliverGrid(
           gridDelegate: CatalogCardLayout.gridDelegate(
@@ -3149,13 +3132,8 @@ class _MangaShelf extends StatelessWidget {
           }, childCount: _total),
         ),
       );
-      BenchmarkLogger.log(
-        'manga_shelf_build',
-        'variant=${variant.name} cols=${provider.gridColumns} count=$_total elapsed=${sw.elapsedMicroseconds}us',
-      );
-      return result;
     }
-    result = SliverPadding(
+    return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverList(
         delegate: SliverChildBuilderDelegate((ctx, index) {
@@ -3169,11 +3147,6 @@ class _MangaShelf extends StatelessWidget {
         }, childCount: _total * 2 - 1),
       ),
     );
-    BenchmarkLogger.log(
-      'manga_shelf_build',
-      'variant=list count=$_total elapsed=${sw.elapsedMicroseconds}us',
-    );
-    return result;
   }
 
   Widget _tile(BuildContext context, int i, LibraryCardVariant variant) {
@@ -3243,7 +3216,7 @@ class _MangaShelf extends StatelessWidget {
             memberKey: m.memberKey,
             readingOrder: m.readingOrder,
             image: path != null && path.isNotEmpty && File(path).existsSync()
-                ? ResizeImage(FileImage(File(path)), width: 600)
+                ? ResizeImage(FileImage(File(path)), width: kMangaCoverDecodeWidth)
                 : null,
             badge: ext.isNotEmpty ? ext.toUpperCase() : null,
           ),
@@ -3316,7 +3289,8 @@ class _MangaLibraryCard extends ConsumerWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         scaleDown: 0.99,
-        child: ClipRRect(
+        child: RepaintBoundary(
+          child: ClipRRect(
           borderRadius: AppSpacing.brMd,
           child: AspectRatio(
             aspectRatio: 0.65,
@@ -3329,6 +3303,9 @@ class _MangaLibraryCard extends ConsumerWidget {
                           File(localImagePath!),
                           width: double.infinity,
                           fit: BoxFit.cover,
+                          cacheWidth: kMangaCoverDecodeWidth,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
                           errorBuilder: (_, _, _) => _placeholder(c),
                         )
                       : manga.imageUrl != null && manga.imageUrl!.isNotEmpty
@@ -3336,6 +3313,8 @@ class _MangaLibraryCard extends ConsumerWidget {
                           image: cachedCover(manga.imageUrl!, headers: headers),
                           width: double.infinity,
                           fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
                           errorBuilder: (_, _, _) => _placeholder(c),
                         )
                       : _placeholder(c),
@@ -3466,37 +3445,44 @@ class _MangaLibraryCard extends ConsumerWidget {
             ),
           ),
         ),
+        ),
       );
     }
     return AnimatedPress(
       onTap: onTap,
       onLongPress: onLongPress,
       scaleDown: 0.97,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: AppSpacing.brMd,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  localImagePath != null
-                      ? Image.file(
-                          File(localImagePath!),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => _placeholder(c),
-                        )
-                      : manga.imageUrl != null && manga.imageUrl!.isNotEmpty
-                      ? Image(
-                          image: cachedCover(
-                            manga.imageUrl!,
-                            headers: headers,
-                          ),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => _placeholder(c),
-                        )
-                      : _placeholder(c),
+      child: RepaintBoundary(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: AppSpacing.brMd,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    localImagePath != null
+                        ? Image.file(
+                            File(localImagePath!),
+                            fit: BoxFit.cover,
+                            cacheWidth: kMangaCoverDecodeWidth,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.low,
+                            errorBuilder: (_, _, _) => _placeholder(c),
+                          )
+                        : manga.imageUrl != null && manga.imageUrl!.isNotEmpty
+                        ? Image(
+                            image: cachedCover(
+                              manga.imageUrl!,
+                              headers: headers,
+                            ),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.low,
+                            errorBuilder: (_, _, _) => _placeholder(c),
+                          )
+                        : _placeholder(c),
                   if (showSourcePills)
                     Positioned(
                       top: 6,
@@ -3587,8 +3573,9 @@ class _MangaLibraryCard extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: c.textSecondary, fontSize: 11),
             ),
-        ],
-      ),
+          ],
+        ),
+        ),
     );
   }
 
@@ -3649,33 +3636,38 @@ class _MangaLibraryRow extends ConsumerWidget {
                 ),
                 const SizedBox(width: 12),
               ],
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: const BorderRadius.all(Radius.circular(3)),
-                    child: localImagePath != null
-                        ? Image.file(
-                            File(localImagePath!),
-                            width: 52,
-                            height: 74,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => _placeholder(c, 52, 74),
-                          )
-                        : manga.imageUrl != null && manga.imageUrl!.isNotEmpty
-                        ? Image(
-                            image: cachedCover(
-                              manga.imageUrl!,
-                              headers: headers,
+              RepaintBoundary(
+                child: Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: const BorderRadius.all(Radius.circular(3)),
+                      child: localImagePath != null
+                          ? Image.file(
+                              File(localImagePath!),
                               width: 52,
                               height: 74,
-                            ),
-                            width: 52,
-                            height: 74,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => _placeholder(c, 52, 74),
-                          )
-                        : _placeholder(c, 52, 74),
-                  ),
+                              fit: BoxFit.cover,
+                              cacheWidth: kMangaCoverDecodeWidth,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.low,
+                              errorBuilder: (_, _, _) => _placeholder(c, 52, 74),
+                            )
+                          : manga.imageUrl != null && manga.imageUrl!.isNotEmpty
+                          ? Image(
+                              image: cachedCover(
+                                manga.imageUrl!,
+                                headers: headers,
+                                width: kMangaCoverDecodeWidth,
+                              ),
+                              width: 52,
+                              height: 74,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.low,
+                              errorBuilder: (_, _, _) => _placeholder(c, 52, 74),
+                            )
+                          : _placeholder(c, 52, 74),
+                    ),
                   if (showSourcePills)
                     Positioned(
                       top: 2,
@@ -3708,7 +3700,8 @@ class _MangaLibraryRow extends ConsumerWidget {
                         small: true,
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(

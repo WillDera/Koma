@@ -41,12 +41,13 @@ void main() {
     final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
     await SecurityPrefs.load();
     // Prefer more, smaller decoded covers over a few full-res bitmaps.
-    // Thumbnail paths decode near display size (see coverProvider /
-    // BookCover.cacheWidth). Keep this tight — IndexedStack tabs keep images
-    // "live", so a large budget becomes permanent RAM and hitchy navigation.
+    // Covers decode near display size (BookCover.cacheWidth / manga card
+    // cacheWidth / mangaCoverProvider width), so a few hundred thumbs fit.
+    // IndexedStack tabs share this budget — keep it large enough that the
+    // library working set survives a scroll without LRU thrash.
     final images = PaintingBinding.instance.imageCache;
-    images.maximumSize = 120;
-    images.maximumSizeBytes = 64 << 20; // 64 MiB
+    images.maximumSize = 300;
+    images.maximumSizeBytes = 128 << 20; // 128 MiB
     // Keep the native LaunchTheme visible until startup work finishes
     // (flutter_native_splash is dev-only for asset generation).
     widgetsBinding.deferFirstFrame();
