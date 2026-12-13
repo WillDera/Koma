@@ -137,6 +137,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// The full chapter list for this manga (cached for navigation lookups).
   List<MangaChapter> _chapters = [];
 
+  /// Title and source memo used when downloading chapters from the reader.
+  String _mangaTitle = '';
+  String _mangaMemo = '';
+
   /// The DB chapter row for the page currently being read.
   MangaChapter? _currentChapter;
 
@@ -194,6 +198,12 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
     if (!_isLive(session)) return;
     if (widget.mangaId != null && _repos != null) {
+      final manga = await _repos!.manga.getMangaById(widget.mangaId!);
+      if (!_isLive(session)) return;
+      if (manga != null) {
+        _mangaTitle = manga.name;
+        _mangaMemo = manga.memo ?? '';
+      }
       final ch = await _repos!.manga.getMangaChapterByUrl(
         widget.mangaId!,
         widget.chapterUrl,
@@ -1304,6 +1314,149 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     });
   }
 
+  /// Download the current chapter, or the next few, without leaving the page.
+  /// The queue keeps running while the reader is open and when the app is
+  /// minimized. If the app is killed the queue resumes on the next start.
+  bool get _canDownloadChapters =>
+      widget.mangaId != null && !LocalCbzSource.isLocal(widget.sourceId);
+
+  Future<void> _showDownloadSheet() async {
+    final mangaId = widget.mangaId;
+    final current = _getCurrentChapter();
+    if (mangaId == null || current == null) return;
+    final ordered = _readingOrderChapters;
+    final idx = ordered.indexWhere((c) => c.url == current.url);
+    final ahead = idx < 0 ? <MangaChapter>[current] : ordered.sublist(idx);
+    final manager = ref.read(downloadManagerProvider.notifier).manager;
+
+    // Downloaded chapters and chapters already in the queue need no work.
+    bool needsWork(MangaChapter c) =>
+        !c.isDownloaded &&
+        manager.getQueuedOrNull('${widget.sourceId}|${c.url}') == null;
+
+    int pendingUpTo(int count) =>
+        ahead.take(count).where(needsWork).length;
+
+    final count = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: const Color(0xFF1A1A1A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF3A3A42),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.download_rounded,
+                      size: 20,
+                      color: Color(0xFFEFEFF0),
+                    ),
+                    SizedBox(width: 10),
+                    Text(
+                      'Download chapters',
+                      style: TextStyle(
+                        color: Color(0xFFEFEFF0),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(50, 0, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Runs in the background while you read.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFFC7C6CA)),
+                  ),
+                ),
+              ),
+              _DownloadOption(
+                label: 'This chapter',
+                pending: pendingUpTo(1),
+                onTap: () => Navigator.pop(ctx, 1),
+              ),
+              _DownloadOption(
+                label: 'Next 3 chapters',
+                pending: pendingUpTo(4),
+                onTap: () => Navigator.pop(ctx, 4),
+              ),
+              _DownloadOption(
+                label: 'Next 5 chapters',
+                pending: pendingUpTo(6),
+                onTap: () => Navigator.pop(ctx, 6),
+              ),
+              _DownloadOption(
+                label: 'Next 10 chapters',
+                pending: pendingUpTo(11),
+                onTap: () => Navigator.pop(ctx, 11),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (count == null || !mounted) return;
+
+    final targets = ahead.take(count).where(needsWork).toList();
+    if (targets.isEmpty) {
+      StashToast.show(
+        context,
+        message: 'Already downloaded',
+        icon: Icons.check,
+      );
+      return;
+    }
+
+    final title = _mangaTitle.trim().isNotEmpty
+        ? _mangaTitle.trim()
+        : current.name;
+    await ref.read(downloadManagerProvider.notifier).downloadChapters(
+      sourceId: widget.sourceId,
+      mangaUrl: widget.mangaUrl,
+      mangaTitle: title,
+      chapters: [
+        for (final c in targets)
+          {
+            'url': c.url,
+            'name': c.name,
+            'id': c.id,
+            'chapter_number': c.chapterNumber,
+            if ((c.memo ?? '').isNotEmpty) 'memo': c.memo,
+          },
+      ],
+      mangaId: mangaId,
+      mangaMemo: _mangaMemo.isEmpty ? null : _mangaMemo,
+    );
+    if (!mounted) return;
+    StashToast.show(
+      context,
+      message: 'Queued ${targets.length} '
+          'chapter${targets.length == 1 ? '' : 's'}',
+      icon: Icons.download_rounded,
+      actionLabel: 'Queue',
+      onAction: () => context.pushNamed(Routes.downloadQueue),
+    );
+  }
+
   void _showSettings() {
     _showNavigationOverlay = false;
     StashSheet.show(
@@ -1694,6 +1847,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                             onPageChanged: _goToPage,
                             onSettings: _showSettings,
                             onCropToggle: _toggleCropBorders,
+                            onDownload: _canDownloadChapters
+                                ? _showDownloadSheet
+                                : null,
                             onPreviousChapter: _navigateToPrevChapter,
                             onNextChapter: _navigateToNextChapter,
                             isVisible: showToolbar,
@@ -1715,6 +1871,54 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// One row in the reader's download sheet.
+class _DownloadOption extends StatelessWidget {
+  final String label;
+  final int pending;
+  final VoidCallback onTap;
+
+  const _DownloadOption({
+    required this.label,
+    required this.pending,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = pending > 0;
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: enabled
+                      ? const Color(0xFFEFEFF0)
+                      : const Color(0xFFC7C6CA).withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+            Text(
+              enabled ? '$pending to go' : 'Downloaded',
+              style: TextStyle(
+                fontSize: 12,
+                color: enabled
+                    ? const Color(0xFFC7C6CA)
+                    : const Color(0xFFC7C6CA).withValues(alpha: 0.5),
+              ),
+            ),
+          ],
         ),
       ),
     );

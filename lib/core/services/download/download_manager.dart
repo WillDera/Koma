@@ -72,6 +72,10 @@ class DownloadManager extends ChangeNotifier {
   static const downloadTaskName = 'com.koma.download_chapters';
   static const _maxConcurrent = 3;
 
+  /// How many times a transient failure (timeout, dropped socket) is retried
+  /// before the chapter is marked as an error.
+  static const _maxAttempts = 3;
+
   final List<ChapterDownload> _queue = [];
   bool _running = false;
   bool _paused = false;
@@ -194,6 +198,8 @@ class DownloadManager extends ChangeNotifier {
         d.status = DownloadState.queue;
       } else if (retryErrors && d.status == DownloadState.error) {
         d.status = DownloadState.queue;
+        // Manual retry gives the chapter its retries back.
+        d.attempts = 0;
       }
     }
     await _persist();
@@ -424,6 +430,7 @@ class DownloadManager extends ChangeNotifier {
       }
       if (ok) {
         download.status = DownloadState.downloaded;
+        download.attempts = 0;
         await _markDownloaded(download);
         await _persist();
         notifyListeners();
@@ -447,6 +454,17 @@ class DownloadManager extends ChangeNotifier {
     } catch (e) {
       if (abort.isAborted || _paused) {
         download.status = DownloadState.queue;
+      } else if (_isTransient(e) && download.attempts < _maxAttempts) {
+        // A stalled socket or a dropped connection is common while the app is
+        // backgrounded. Requeue instead of failing the chapter, so the queue
+        // picks it up again on its own.
+        download.attempts++;
+        download.status = DownloadState.queue;
+        download.pagesDone = 0;
+        await _persist();
+        notifyListeners();
+        await Future<void>.delayed(const Duration(seconds: 5));
+        return;
       } else {
         download.status = DownloadState.error;
         unawaited(NotificationService.instance.notifyDownloadError('$e'));
@@ -456,6 +474,18 @@ class DownloadManager extends ChangeNotifier {
     } finally {
       _activeAborts.remove(abort);
     }
+  }
+
+  /// True for failures worth another try: the network, not the source, broke.
+  bool _isTransient(Object error) {
+    if (error is TimeoutException) return true;
+    final text = error.toString().toLowerCase();
+    return text.contains('timeoutexception') ||
+        text.contains('download stalled') ||
+        text.contains('socketexception') ||
+        text.contains('clientexception') ||
+        text.contains('connection closed') ||
+        text.contains('connection reset');
   }
 
   Future<bool> _isJsSource(String sourceId) async {
@@ -615,7 +645,12 @@ class DownloadManager extends ChangeNotifier {
           if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
             throw Exception('JS page download HTTP ${streamed.statusCode}');
           }
-          final bytes = await streamed.stream.toBytes();
+          // Idle timeout: a page that keeps sending bytes never expires.
+          final bytes = <int>[];
+          await for (final chunk in streamed.stream
+              .timeout(const Duration(minutes: 2))) {
+            bytes.addAll(chunk);
+          }
           await file.writeAsBytes(bytes, flush: true);
         }
         download.pagesDone = i + 1;

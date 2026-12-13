@@ -22,6 +22,9 @@ class ReaderBottomBar extends StatelessWidget {
   final VoidCallback? onCropToggle;
   final VoidCallback? onPreviousChapter;
   final VoidCallback? onNextChapter;
+
+  /// Opens the chapter download sheet. Hidden when null.
+  final VoidCallback? onDownload;
   final bool isVisible;
 
   const ReaderBottomBar({
@@ -34,6 +37,7 @@ class ReaderBottomBar extends StatelessWidget {
     this.onCropToggle,
     this.onPreviousChapter,
     this.onNextChapter,
+    this.onDownload,
     required this.isVisible,
   });
 
@@ -174,6 +178,14 @@ class ReaderBottomBar extends StatelessWidget {
                   tooltip: 'Settings',
                   onPressed: onSettings,
                 ),
+                if (onDownload != null) ...[
+                  const SizedBox(width: 16),
+                  _FloatAction(
+                    icon: Icons.download_rounded,
+                    tooltip: 'Download chapters',
+                    onPressed: onDownload!,
+                  ),
+                ],
               ],
             ),
           ],

@@ -7,6 +7,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens/app_spacing.dart';
 import '../../widgets/animated_press.dart';
 import '../../widgets/icon_button_round.dart';
+import '../../widgets/segmented_control.dart';
 import 'library_provider.dart';
 import 'library_query.dart';
 import 'library_section.dart';
@@ -71,6 +72,11 @@ class LibraryFilterSheet extends StatelessWidget {
   final String queryHint;
   final List<LibraryCategory> categories;
   final int? selectedCategoryId;
+
+  /// 0 = filters and search, 1 = sort and type order. Two pages keep the sort
+  /// rows out of the bottom edge of a half-height sheet.
+  final int page;
+  final ValueChanged<int> onPageChanged;
   final ValueChanged<int?> onCategoryChanged;
   final ValueChanged<String> onQueryChanged;
   final ValueChanged<LibraryFilterType> onFilterChanged;
@@ -89,6 +95,8 @@ class LibraryFilterSheet extends StatelessWidget {
     required this.queryHint,
     this.categories = const [],
     this.selectedCategoryId,
+    required this.page,
+    required this.onPageChanged,
     required this.onCategoryChanged,
     required this.onQueryChanged,
     required this.onFilterChanged,
@@ -102,7 +110,7 @@ class LibraryFilterSheet extends StatelessWidget {
     final c = context.colors;
     final bottomClearance = MediaQuery.paddingOf(context).bottom + 24;
     return Container(
-      padding: EdgeInsets.fromLTRB(20, 10, 20, bottomClearance),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -148,144 +156,121 @@ class LibraryFilterSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: queryController,
-              onChanged: onQueryChanged,
-              decoration: InputDecoration(
-                hintText: queryHint,
-                prefixIcon: const Icon(Icons.search, size: 19),
-              ),
+            SegmentedControl<int>(
+              segments: const {0: 'Filters', 1: 'Sort'},
+              value: page,
+              onChanged: onPageChanged,
             ),
-            const SizedBox(height: 8),
-            FilterOption(
-              icon: Icons.markunread_outlined,
-              label: 'Unread',
-              mode: filters[LibraryFilterType.unread] ?? LibraryFilterMode.none,
-              onTap: () => onFilterChanged(LibraryFilterType.unread),
-            ),
-            FilterOption(
-              icon: Icons.fiber_new_rounded,
-              label: 'Newly added',
-              mode:
-                  filters[LibraryFilterType.newlyAdded] ??
-                  LibraryFilterMode.none,
-              onTap: () => onFilterChanged(LibraryFilterType.newlyAdded),
-            ),
-            FilterOption(
-              icon: Icons.new_releases_outlined,
-              label: 'New chapters',
-              mode:
-                  filters[LibraryFilterType.newChapters] ??
-                  LibraryFilterMode.none,
-              onTap: () => onFilterChanged(LibraryFilterType.newChapters),
-            ),
-            if (categories.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Divider(color: c.border, height: 1),
-              ),
-              Text(
-                'Categories',
-                style: TextStyle(
-                  color: c.textTertiary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+            const SizedBox(height: 4),
+            if (page == 0) ...[
+              TextField(
+                controller: queryController,
+                onChanged: onQueryChanged,
+                decoration: InputDecoration(
+                  hintText: queryHint,
+                  prefixIcon: const Icon(Icons.search, size: 19),
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('All'),
-                    selected: selectedCategoryId == null,
-                    onSelected: (_) => onCategoryChanged(null),
-                  ),
-                  for (final cat in categories)
-                    ChoiceChip(
-                      label: Text(cat.name),
-                      selected: selectedCategoryId == cat.id,
-                      onSelected: (_) => onCategoryChanged(
-                        selectedCategoryId == cat.id ? null : cat.id,
-                      ),
-                    ),
-                ],
+              FilterOption(
+                icon: Icons.markunread_outlined,
+                label: 'Unread',
+                mode:
+                    filters[LibraryFilterType.unread] ?? LibraryFilterMode.none,
+                onTap: () => onFilterChanged(LibraryFilterType.unread),
               ),
-            ],
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              child: Divider(color: c.border, height: 1),
-            ),
-            AnimatedPress(
-              onTap: () => onShowSourcePillsChanged(!showSourcePills),
-              child: SizedBox(
-                height: 50,
-                child: Row(
+              FilterOption(
+                icon: Icons.fiber_new_rounded,
+                label: 'Newly added',
+                mode:
+                    filters[LibraryFilterType.newlyAdded] ??
+                    LibraryFilterMode.none,
+                onTap: () => onFilterChanged(LibraryFilterType.newlyAdded),
+              ),
+              FilterOption(
+                icon: Icons.new_releases_outlined,
+                label: 'New chapters',
+                mode:
+                    filters[LibraryFilterType.newChapters] ??
+                    LibraryFilterMode.none,
+                onTap: () => onFilterChanged(LibraryFilterType.newChapters),
+              ),
+              if (categories.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Divider(color: c.border, height: 1),
+                ),
+                Text(
+                  'Categories',
+                  style: TextStyle(
+                    color: c.textTertiary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Icon(
-                      Icons.label_outline_rounded,
-                      size: 21,
-                      color: c.textSecondary,
+                    ChoiceChip(
+                      label: const Text('All'),
+                      selected: selectedCategoryId == null,
+                      onSelected: (_) => onCategoryChanged(null),
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(
-                        'Show source pills',
-                        style: TextStyle(
-                          color: c.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+                    for (final cat in categories)
+                      ChoiceChip(
+                        label: Text(cat.name),
+                        selected: selectedCategoryId == cat.id,
+                        onSelected: (_) => onCategoryChanged(
+                          selectedCategoryId == cat.id ? null : cat.id,
                         ),
                       ),
-                    ),
-                    TriStateGlyph(
-                      mode: showSourcePills
-                          ? LibraryFilterMode.include
-                          : LibraryFilterMode.none,
-                    ),
                   ],
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              child: Divider(color: c.border, height: 1),
-            ),
-            Text(
-              'Sort',
-              style: TextStyle(
-                color: c.textTertiary,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SortOption(
-              icon: Icons.sort_by_alpha_rounded,
-              label: 'Alphabetical order',
-              selected: sort == LibrarySortType.alphabetical,
-              onTap: () => onSortChanged(LibrarySortType.alphabetical),
-            ),
-            SortOption(
-              icon: Icons.person_outline_rounded,
-              label: 'Author',
-              selected: sort == LibrarySortType.author,
-              onTap: () => onSortChanged(LibrarySortType.author),
-            ),
-            SortOption(
-              icon: Icons.donut_large_rounded,
-              label: 'Progress',
-              selected: sort == LibrarySortType.progress,
-              onTap: () => onSortChanged(LibrarySortType.progress),
-            ),
-            if (showTypePriority) ...[
+              ],
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 child: Divider(color: c.border, height: 1),
               ),
+              AnimatedPress(
+                onTap: () => onShowSourcePillsChanged(!showSourcePills),
+                child: SizedBox(
+                  height: 50,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.label_outline_rounded,
+                        size: 21,
+                        color: c.textSecondary,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          'Show source pills',
+                          style: TextStyle(
+                            color: c.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      TriStateGlyph(
+                        mode: showSourcePills
+                            ? LibraryFilterMode.include
+                            : LibraryFilterMode.none,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Divider(color: c.border, height: 1),
+              ),
               Text(
-                'Type order',
+                'Sort',
                 style: TextStyle(
                   color: c.textTertiary,
                   fontSize: 12,
@@ -294,30 +279,68 @@ class LibraryFilterSheet extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               SortOption(
-                icon: Icons.merge_type_rounded,
-                label: 'Mixed (sort only)',
-                selected: typePriority == LibraryTypePriority.none,
-                onTap: () => onTypePriorityChanged(LibraryTypePriority.none),
+                icon: Icons.sort_by_alpha_rounded,
+                label: 'Alphabetical order',
+                selected: sort == LibrarySortType.alphabetical,
+                onTap: () => onSortChanged(LibrarySortType.alphabetical),
               ),
               SortOption(
-                icon: Icons.book_outlined,
-                label: 'Ebooks first',
-                selected: typePriority == LibraryTypePriority.ebooks,
-                onTap: () => onTypePriorityChanged(LibraryTypePriority.ebooks),
+                icon: Icons.person_outline_rounded,
+                label: 'Author',
+                selected: sort == LibrarySortType.author,
+                onTap: () => onSortChanged(LibrarySortType.author),
               ),
               SortOption(
-                icon: Icons.collections_outlined,
-                label: 'Manga first',
-                selected: typePriority == LibraryTypePriority.manga,
-                onTap: () => onTypePriorityChanged(LibraryTypePriority.manga),
+                icon: Icons.donut_large_rounded,
+                label: 'Progress',
+                selected: sort == LibrarySortType.progress,
+                onTap: () => onSortChanged(LibrarySortType.progress),
               ),
-              SortOption(
-                icon: Icons.auto_stories_outlined,
-                label: 'Novels first',
-                selected: typePriority == LibraryTypePriority.novels,
-                onTap: () => onTypePriorityChanged(LibraryTypePriority.novels),
-              ),
+              if (showTypePriority) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Divider(color: c.border, height: 1),
+                ),
+                Text(
+                  'Type order',
+                  style: TextStyle(
+                    color: c.textTertiary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SortOption(
+                  icon: Icons.merge_type_rounded,
+                  label: 'Mixed (sort only)',
+                  selected: typePriority == LibraryTypePriority.none,
+                  onTap: () => onTypePriorityChanged(LibraryTypePriority.none),
+                ),
+                SortOption(
+                  icon: Icons.book_outlined,
+                  label: 'Ebooks first',
+                  selected: typePriority == LibraryTypePriority.ebooks,
+                  onTap: () =>
+                      onTypePriorityChanged(LibraryTypePriority.ebooks),
+                ),
+                SortOption(
+                  icon: Icons.collections_outlined,
+                  label: 'Manga first',
+                  selected: typePriority == LibraryTypePriority.manga,
+                  onTap: () => onTypePriorityChanged(LibraryTypePriority.manga),
+                ),
+                SortOption(
+                  icon: Icons.auto_stories_outlined,
+                  label: 'Novels first',
+                  selected: typePriority == LibraryTypePriority.novels,
+                  onTap: () =>
+                      onTypePriorityChanged(LibraryTypePriority.novels),
+                ),
+              ],
             ],
+            // Clearance inside the scroll view: the last option must be able
+            // to scroll above the system gesture bar, or taps go to the OS.
+            SizedBox(height: bottomClearance),
           ],
         ),
       ),
@@ -480,13 +503,14 @@ Future<void> showLibraryFilterSheet(
   var selectedTypePriority = provider.typePriority;
   var showSourcePills = provider.showSourcePills;
   var selectedCategoryId = query.categoryId;
+  var page = 0;
   final categories = provider.categories;
   final queryCtrl = TextEditingController(
     text: mangaSection ? query.mangaQuery : query.bookQuery,
   );
   try {
-    // Keep the sheet at about half the screen so the barrier stays reachable:
-    // tap outside or swipe the handle to close, not only the X button.
+    // Half-height sheet. Sort and type order live on their own page so their
+    // rows never sit under the system gesture bar at the bottom edge.
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -514,6 +538,8 @@ Future<void> showLibraryFilterSheet(
                 },
           categories: simple || mangaSection ? categories : const [],
           selectedCategoryId: selectedCategoryId,
+          page: page,
+          onPageChanged: (value) => setSheetState(() => page = value),
           onCategoryChanged: (id) {
             setSheetState(() => selectedCategoryId = id);
             ref.read(libraryQueryProvider.notifier).setCategory(id);

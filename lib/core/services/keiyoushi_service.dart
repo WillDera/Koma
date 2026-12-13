@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -400,9 +401,12 @@ class KeiyoushiService {
     final memos = chapters
         .map((ch) => coerceMemoJson(ch['memo']) ?? '')
         .toList();
-    // Chapter downloads (esp. Cloudflare-challenged sources) commonly exceed
-    // the default 60s request timeout — that surfaced as "Future not completed".
-    final timeout = Duration(minutes: 2 + chapters.length.clamp(1, 20));
+    // Timeouts are per step, never for the whole download. A fixed total
+    // deadline killed slow chapters (mainly when the app was minimized) with
+    // "TimeoutException ... Future not completed". [idleTimeout] resets on
+    // every progress line, so a chapter that keeps working never expires.
+    const sendTimeout = Duration(seconds: 90);
+    const idleTimeout = Duration(minutes: 3);
     final request = http.Request('POST', Uri.parse(_baseUrl))
       ..headers['Content-Type'] = 'application/json'
       ..body = jsonEncode({
@@ -419,15 +423,14 @@ class KeiyoushiService {
       (abort as dynamic)?.attach(client);
     } catch (_) {}
     try {
-      final streamed = await client.send(request).timeout(timeout);
+      final streamed = await client.send(request).timeout(sendTimeout);
       if (streamed.statusCode != 200) {
         throw Exception('Dalvik server returned ${streamed.statusCode}');
       }
       Map<String, List<String>>? result;
-      // Overall timeout for the whole download — not per-line idle
-      // (individual pages can stall under Cloudflare for a long time).
-      await Future(() async {
+      try {
         await for (final line in streamed.stream
+            .timeout(idleTimeout)
             .transform(utf8.decoder)
             .transform(const LineSplitter())) {
           final trimmed = line.trim();
@@ -468,7 +471,11 @@ class KeiyoushiService {
             throw Exception(map['error']?.toString() ?? 'Download failed');
           }
         }
-      }).timeout(timeout);
+      } on TimeoutException {
+        throw TimeoutException(
+          'Download stalled: no data for ${idleTimeout.inMinutes} minutes',
+        );
+      }
       final aborted = () {
         try {
           return (abort as dynamic)?.isAborted == true;

@@ -38,6 +38,7 @@ class ChapterDownload {
     this.status = DownloadState.queue,
     this.pagesDone = 0,
     this.pagesTotal = 0,
+    this.attempts = 0,
   });
 
   final String sourceId;
@@ -58,6 +59,10 @@ class ChapterDownload {
   DownloadState status;
   int pagesDone;
   int pagesTotal;
+
+  /// Transient failures (stalled socket, timeout) retried this many times
+  /// before the chapter is marked as an error.
+  int attempts;
 
   /// Stable prefs / dedupe key — equivalent to Mihon store key by chapter id,
   /// using URL when Isar ids are unavailable (browse-only titles).
@@ -83,6 +88,7 @@ class ChapterDownload {
         'status': status.value,
         'pagesDone': pagesDone,
         'pagesTotal': pagesTotal,
+        'attempts': attempts,
       };
 
   factory ChapterDownload.fromJson(Map<String, dynamic> json) {
@@ -101,6 +107,7 @@ class ChapterDownload {
       status: DownloadState.fromValue((json['status'] as num?)?.toInt() ?? 1),
       pagesDone: (json['pagesDone'] as num?)?.toInt() ?? 0,
       pagesTotal: (json['pagesTotal'] as num?)?.toInt() ?? 0,
+      attempts: (json['attempts'] as num?)?.toInt() ?? 0,
     );
   }
 
