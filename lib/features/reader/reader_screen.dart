@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/models/chapter.dart';
 import '../../core/models/highlight.dart';
@@ -124,7 +125,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _ttsListening = false;
   int _highlightVersion = 0;
   double _textProgress = 0;
-  int _progressActivityTick = 0;
+
+  /// Bumped on scroll / page activity for the edge progress pill. Kept out of
+  /// [setState] so a scroll frame never rebuilds the chapter body.
+  final ValueNotifier<int> _progressTick = ValueNotifier<int>(0);
   int _lastProgressActivityMs = 0;
 
   /// Last mark/remove so the toast Undo can restore the previous marks.
@@ -664,6 +668,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _scrollController.dispose();
     _toolbarCtrl.dispose();
     _showUI.dispose();
+    _progressTick.dispose();
     _focusCtrl.dispose();
     super.dispose();
   }
@@ -728,12 +733,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final now = DateTime.now().millisecondsSinceEpoch;
     final progressChanged = (clamped - _textProgress).abs() > 0.005;
     if (progressChanged) _textProgress = clamped;
+    // Only the progress pill listens. Rebuilding this screen on every scroll
+    // frame re-laid out the whole chapter of selectable text blocks.
     if (now - _lastProgressActivityMs > 80) {
       _lastProgressActivityMs = now;
-      _progressActivityTick++;
-      if (mounted) setState(() {});
-    } else if (progressChanged && mounted) {
-      setState(() {});
+      _progressTick.value++;
+    } else if (progressChanged) {
+      _progressTick.value++;
     }
   }
 
@@ -832,6 +838,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _selectionLostTimer = null;
       if (_toolbarVisible) _hideToolbar();
     });
+  }
+
+  Future<void> _copySelection(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    StashToast.show(context, message: 'Copied to clipboard', icon: Icons.check);
+  }
+
+  Future<void> _shareSelection(String text) async {
+    await SharePlus.instance.share(ShareParams(text: text));
   }
 
   void _hideToolbar() {
@@ -1144,11 +1160,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               ),
             ),
             // Edge reading progress pill (ebook scroll + page modes).
-            ReadingProgressPillOverlay(
-              progress: _textProgress,
-              enabled: ref.watch(textProgressPillPrefsProvider).enabled,
-              placement: ref.watch(textProgressPillPrefsProvider).placement,
-              activityTick: _progressActivityTick,
+            ValueListenableBuilder<int>(
+              valueListenable: _progressTick,
+              builder: (_, tick, _) => ReadingProgressPillOverlay(
+                progress: _textProgress,
+                enabled: ref.watch(textProgressPillPrefsProvider).enabled,
+                placement: ref.watch(textProgressPillPrefsProvider).placement,
+                activityTick: tick,
+              ),
             ),
             // Top bar
             Positioned(
@@ -1254,30 +1273,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         _createSnippetFromSelection();
                       },
                       onCopy: () {
-                        if (_selectedText != null) {
-                          Clipboard.setData(
-                            ClipboardData(text: _selectedText!),
-                          );
-                          StashToast.show(
-                            context,
-                            message: 'Copied to clipboard',
-                            icon: Icons.check,
-                          );
-                        }
+                        final text = _selectedText;
                         _hideToolbar();
+                        if (text != null) unawaited(_copySelection(text));
                       },
                       onShare: () {
-                        if (_selectedText != null) {
-                          Clipboard.setData(
-                            ClipboardData(text: _selectedText!),
-                          );
-                          StashToast.show(
-                            context,
-                            message: 'Quote copied · share anywhere',
-                            icon: Icons.ios_share,
-                          );
-                        }
+                        final text = _selectedText;
                         _hideToolbar();
+                        if (text != null) unawaited(_shareSelection(text));
                       },
                     ),
                   ),

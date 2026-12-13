@@ -1,0 +1,25 @@
+// Prepend Google's Maven Central mirror (CDN) to every build in the Gradle run,
+// including the Flutter SDK's included build (:gradle), which declares its own
+// repositories and ignores android/settings.gradle.kts.
+//
+// GitHub-hosted runners share IPs. Under load repo.maven.apache.org answers
+// "429 Too Many Requests"; Gradle then disables that repository for the rest of
+// the build and plugin/dependency resolution fails.
+//
+// Used from CI only: the workflow copies this file to ~/.gradle/init.d/.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def addMirror = { repos ->
+    repos.maven { url = mirror }
+}
+
+beforeSettings { settings ->
+    // Plugin artifacts (AGP, Kotlin, Flutter plugin loader) live on the plugin
+    // portal, which proxies Maven Central. Keep both as fallbacks.
+    addMirror(settings.pluginManagement.repositories)
+    settings.pluginManagement.repositories.google()
+    settings.pluginManagement.repositories.gradlePluginPortal()
+
+    // Buildscript classpaths and project dependencies of included builds.
+    addMirror(settings.dependencyResolutionManagement.repositories)
+}

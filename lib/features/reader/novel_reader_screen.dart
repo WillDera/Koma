@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/models/highlight.dart';
 import '../../core/models/manga_chapter.dart';
@@ -297,6 +298,16 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
     } else {
       _cancelUiHideTimer();
     }
+  }
+
+  Future<void> _copySelection(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    StashToast.show(context, message: 'Copied to clipboard', icon: Icons.check);
+  }
+
+  Future<void> _shareSelection(String text) async {
+    await SharePlus.instance.share(ShareParams(text: text));
   }
 
   double _horizontalPadding(double pageWidth) {
@@ -743,6 +754,10 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
               onPointerUp: _onPointerUp,
               onPointerCancel: _onPointerCancel,
               child: SelectionArea(
+                // One toolbar only: the reader pill below replaces Flutter's
+                // own Copy / Select all menu.
+                contextMenuBuilder: (context, state) =>
+                    const SizedBox.shrink(),
                 onSelectionChanged: (sel) {
                   final text = sel?.plainText;
                   setState(() {
@@ -841,33 +856,19 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
                 onNote: () => unawaited(_createSnippet()),
                 onCopy: () {
                   final text = _selectedText;
-                  if (text != null) {
-                    Clipboard.setData(ClipboardData(text: text));
-                    StashToast.show(
-                      context,
-                      message: 'Copied to clipboard',
-                      icon: Icons.check,
-                    );
-                  }
                   setState(() {
                     _selectedText = null;
                     _selStart = null;
                   });
+                  if (text != null) unawaited(_copySelection(text));
                 },
                 onShare: () {
                   final text = _selectedText;
-                  if (text != null) {
-                    Clipboard.setData(ClipboardData(text: text));
-                    StashToast.show(
-                      context,
-                      message: 'Quote copied · share anywhere',
-                      icon: Icons.ios_share,
-                    );
-                  }
                   setState(() {
                     _selectedText = null;
                     _selStart = null;
                   });
+                  if (text != null) unawaited(_shareSelection(text));
                 },
               ),
             ),

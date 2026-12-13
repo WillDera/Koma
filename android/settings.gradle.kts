@@ -12,6 +12,11 @@ pluginManagement {
 
     repositories {
         google()
+        // Google's Maven Central mirror (CDN). CI runners share IPs and hit
+        // "429 Too Many Requests" on repo.maven.apache.org, which then
+        // disables the repository for the whole build. Keep mavenCentral()
+        // as a fallback for anything the mirror does not carry yet.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }

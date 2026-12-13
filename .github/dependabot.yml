@@ -1,0 +1,16 @@
+# Keep GitHub Actions current. Actions are the only dependency this file
+# watches: Dart packages come from pubspec.lock and are bumped by hand.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'ci'
+    groups:
+      actions:
+        patterns:
+          - '*'

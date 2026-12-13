@@ -9,6 +9,7 @@ import '../../core/models/book.dart';
 import '../../core/providers.dart';
 import '../../core/services/storage_path_rewrite.dart';
 import '../../theme/app_theme.dart';
+import 'widgets/pdf_selection_toolbar.dart';
 
 /// Read-only PDF viewer for library books ([Book.fileExtension] == pdf).
 class PdfReaderScreen extends ConsumerStatefulWidget {
@@ -125,6 +126,13 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
               errorBannerBuilder: (context, error, stackTrace, documentRef) {
                 return _PdfLoadError(message: _friendlyPdfError(error));
               },
+              // Our pill replaces pdfrx's Copy / Select all menu so only one
+              // toolbar shows on selection.
+              buildContextMenu: (context, menuParams) =>
+                  PdfSelectionToolbar(params: menuParams),
+              textSelectionParams: const PdfTextSelectionParams(
+                showContextMenuAutomatically: true,
+              ),
             ),
           ),
         );

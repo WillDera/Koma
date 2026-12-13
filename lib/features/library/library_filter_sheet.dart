@@ -6,7 +6,6 @@ import '../../core/providers.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens/app_spacing.dart';
 import '../../widgets/animated_press.dart';
-import '../../widgets/glass_pill_nav.dart';
 import '../../widgets/icon_button_round.dart';
 import 'library_provider.dart';
 import 'library_query.dart';
@@ -101,10 +100,7 @@ class LibraryFilterSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    // Sheet sits in the tab navigator while [AppBottomNav] stays visible
-    // (extendBody shell) — clear the 72px bar + system inset.
-    final bottomClearance =
-        AppBottomNav.bodyHeight + MediaQuery.paddingOf(context).bottom + 28;
+    final bottomClearance = MediaQuery.paddingOf(context).bottom + 24;
     return Container(
       padding: EdgeInsets.fromLTRB(20, 10, 20, bottomClearance),
       decoration: BoxDecoration(
@@ -489,11 +485,18 @@ Future<void> showLibraryFilterSheet(
     text: mangaSection ? query.mangaQuery : query.bookQuery,
   );
   try {
+    // Keep the sheet at about half the screen so the barrier stays reachable:
+    // tap outside or swipe the handle to close, not only the X button.
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
       useSafeArea: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+      ),
       builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => LibraryFilterSheet(
           filters: filters,

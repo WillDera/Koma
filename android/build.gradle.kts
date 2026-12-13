@@ -1,6 +1,10 @@
 allprojects {
     repositories {
         google()
+        // Google's Maven Central mirror (CDN). CI runners share IPs and hit
+        // "429 Too Many Requests" on repo.maven.apache.org, which then
+        // disables the repository for the whole build.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
     }

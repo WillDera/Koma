@@ -63,34 +63,43 @@ class SnippetCard extends StatelessWidget {
                       if (snippet.sourceTitle != null)
                         Expanded(
                           child: GestureDetector(
+                            // Opaque only when the row can jump; otherwise let
+                            // the tap fall through to the card (open editor).
+                            behavior: onOpenSource == null
+                                ? HitTestBehavior.deferToChild
+                                : HitTestBehavior.opaque,
                             onTap: onOpenSource,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.book_outlined,
-                                  size: 14,
-                                  color: onOpenSource != null
-                                      ? c.accent
-                                      : c.textTertiary,
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    snippet.sourceTitle!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: onOpenSource != null
-                                          ? c.accent
-                                          : c.textSecondary,
-                                      fontSize: 12,
-                                      fontWeight: onOpenSource != null
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 44),
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.book_outlined,
+                                    size: 14,
+                                    color: onOpenSource != null
+                                        ? c.accent
+                                        : c.textTertiary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      snippet.sourceTitle!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: onOpenSource != null
+                                            ? c.accent
+                                            : c.textSecondary,
+                                        fontSize: 12,
+                                        fontWeight: onOpenSource != null
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         )
