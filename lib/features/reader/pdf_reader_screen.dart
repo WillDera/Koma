@@ -128,8 +128,10 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
               },
               // Our pill replaces pdfrx's Copy / Select all menu so only one
               // toolbar shows on selection.
-              buildContextMenu: (context, menuParams) =>
-                  PdfSelectionToolbar(params: menuParams),
+              buildContextMenu: (context, menuParams) => PdfSelectionToolbar(
+                params: menuParams,
+                bookTitle: book.title,
+              ),
               textSelectionParams: const PdfTextSelectionParams(
                 showContextMenuAutomatically: true,
               ),

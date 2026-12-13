@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/models/chapter.dart';
 import '../../core/models/highlight.dart';
+import '../../core/utils/share_quote.dart';
 import '../../core/providers.dart';
 import '../../core/utils/text_extractor.dart';
 import '../../theme/app_icons.dart';
@@ -847,7 +848,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _shareSelection(String text) async {
-    await SharePlus.instance.share(ShareParams(text: text));
+    final bookTitle = ref.read(readerProvider).book?.title;
+    await SharePlus.instance.share(
+      ShareParams(text: formatShareQuote(text, bookTitle)),
+    );
   }
 
   void _hideToolbar() {

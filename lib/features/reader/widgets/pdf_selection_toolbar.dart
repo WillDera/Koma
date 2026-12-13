@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/utils/share_quote.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/tokens/app_spacing.dart';
 import '../../../widgets/animated_press.dart';
@@ -13,9 +14,16 @@ import '../../../widgets/toast.dart';
 /// one toolbar instead of the platform one. Copy writes to the clipboard;
 /// Share opens the OS share sheet.
 class PdfSelectionToolbar extends StatelessWidget {
-  const PdfSelectionToolbar({super.key, required this.params});
+  const PdfSelectionToolbar({
+    super.key,
+    required this.params,
+    this.bookTitle,
+  });
 
   final PdfViewerContextMenuBuilderParams params;
+
+  /// Book name appended to shared quotes.
+  final String? bookTitle;
 
   static const _estimatedWidth = 168.0;
   static const _height = 44.0;
@@ -77,7 +85,9 @@ class PdfSelectionToolbar extends StatelessWidget {
                   final text = await delegate.getSelectedText();
                   params.dismissContextMenu();
                   if (text.trim().isEmpty) return;
-                  await SharePlus.instance.share(ShareParams(text: text));
+                  await SharePlus.instance.share(
+                    ShareParams(text: formatShareQuote(text, bookTitle)),
+                  );
                 },
               ),
             ],

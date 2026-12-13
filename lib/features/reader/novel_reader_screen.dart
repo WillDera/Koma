@@ -14,6 +14,7 @@ import '../../core/services/novel_html_content_service.dart';
 import '../../core/services/security_prefs.dart';
 import '../../core/services/trackers/track_chapter_use_case.dart';
 import '../../core/services/trackers/track_sync_feedback.dart';
+import '../../core/utils/share_quote.dart';
 import '../../core/utils/text_extractor.dart';
 import '../../features/reader/chapter_finish.dart';
 import '../../features/reader/pagination/highlight_range.dart';
@@ -63,7 +64,8 @@ class NovelReaderScreen extends ConsumerStatefulWidget {
   ConsumerState<NovelReaderScreen> createState() => _NovelReaderScreenState();
 }
 
-class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
+class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
+    with SingleTickerProviderStateMixin {
   static const _tapSlop = 18.0;
   static const _autoHideDelay = Duration(seconds: 3);
 
@@ -93,10 +95,27 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
   bool _finishShowing = false;
   String? _finishKey;
 
+  /// Snippet-arrival flash range into the chapter plain text.
+  int _flashStart = 0;
+  int _flashEnd = 0;
+  late final AnimationController _flashCtrl;
+
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _flashCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+    _flashCtrl.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() {
+          _flashStart = 0;
+          _flashEnd = 0;
+        });
+      }
+    });
     _scroll.addListener(_onScrollTick);
     _tts.addListener(_onTtsChanged);
     unawaited(_tts.loadPrefs());
@@ -122,6 +141,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
     unawaited(_flushScroll());
     _scroll.removeListener(_onScrollTick);
     _scroll.dispose();
+    _flashCtrl.dispose();
     _tts.removeListener(_onTtsChanged);
     _tts.dispose();
     super.dispose();
@@ -307,7 +327,35 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
   }
 
   Future<void> _shareSelection(String text) async {
-    await SharePlus.instance.share(ShareParams(text: text));
+    await SharePlus.instance.share(
+      ShareParams(text: formatShareQuote(text, widget.mangaName)),
+    );
+  }
+
+  /// Peak flash opacity during the snippet-arrival animation (0→peak→0).
+  double get _flashAlpha {
+    if (_flashEnd <= _flashStart) return 0;
+    return _flashAlphaForValue(_flashCtrl.value);
+  }
+
+  double _flashAlphaForValue(double t) {
+    if (_flashEnd <= _flashStart) return 0;
+    if (t < 0.2) return (t / 0.2) * 0.55;
+    if (t < 0.5) return 0.55;
+    return ((1.0 - (t - 0.5) / 0.5).clamp(0.0, 1.0)) * 0.55;
+  }
+
+  /// Flashes the snippet range so the reader sees where the quote sits.
+  /// Mirrors the ebook reader's arrival animation.
+  void _armSnippetFlash() {
+    final start = widget.seekStartOffset;
+    final end = widget.seekEndOffset;
+    if (start == null || end == null || end <= start) return;
+    setState(() {
+      _flashStart = start;
+      _flashEnd = end;
+    });
+    _flashCtrl.forward(from: 0);
   }
 
   double _horizontalPadding(double pageWidth) {
@@ -406,6 +454,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
     if (clamped > 0) {
       _scroll.jumpTo(clamped);
     }
+    _armSnippetFlash();
     setState(() {
       _liveProgress = readingProgressFromScroll(_scroll.position);
     });
@@ -781,13 +830,19 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen> {
                             constraints: BoxConstraints(
                               maxWidth: theme.pageWidth,
                             ),
-                            child: _NovelBody(
-                              html: _html!,
-                              chapterId:
-                                  _chapterDbId ?? widget.chapterUrl.hashCode,
-                              theme: theme,
-                              color: c.textPrimary,
-                              highlights: _highlights,
+                            child: AnimatedBuilder(
+                              animation: _flashCtrl,
+                              builder: (_, _) => _NovelBody(
+                                html: _html!,
+                                chapterId:
+                                    _chapterDbId ?? widget.chapterUrl.hashCode,
+                                theme: theme,
+                                color: c.textPrimary,
+                                highlights: _highlights,
+                                flashStart: _flashStart,
+                                flashEnd: _flashEnd,
+                                flashAlpha: _flashAlpha,
+                              ),
                             ),
                           ),
                         ),
@@ -885,6 +940,9 @@ class _NovelBody extends StatelessWidget {
     required this.theme,
     required this.color,
     required this.highlights,
+    this.flashStart = 0,
+    this.flashEnd = 0,
+    this.flashAlpha = 0,
   });
 
   final String html;
@@ -892,6 +950,11 @@ class _NovelBody extends StatelessWidget {
   final ThemeState theme;
   final Color color;
   final List<Highlight> highlights;
+
+  /// Snippet-arrival wash range and its current opacity (0 = none).
+  final int flashStart;
+  final int flashEnd;
+  final double flashAlpha;
 
   @override
   Widget build(BuildContext context) {
@@ -921,6 +984,9 @@ class _NovelBody extends StatelessWidget {
             bionic: theme.bionicReading,
             bionicWeight: theme.bionicBoldWeight,
             bionicFraction: theme.bionicBoldFraction,
+            flashStart: flashStart,
+            flashEnd: flashEnd,
+            flashAlpha: flashAlpha,
           ),
           textAlign: theme.textAlign,
         ),
@@ -946,8 +1012,13 @@ TextSpan _novelTextSpan({
   required bool bionic,
   required FontWeight bionicWeight,
   required double bionicFraction,
+  int flashStart = 0,
+  int flashEnd = 0,
+  double flashAlpha = 0,
 }) {
-  if (highlights.isEmpty || text.isEmpty) {
+  if (text.isEmpty) return const TextSpan();
+  final hasFlash = flashAlpha > 0 && flashEnd > flashStart;
+  if (highlights.isEmpty && !hasFlash) {
     if (!bionic) return TextSpan(text: text, style: base);
     return TextSpan(
       style: base,
@@ -962,8 +1033,6 @@ TextSpan _novelTextSpan({
 
   final sorted = [...highlights]
     ..sort((a, b) => a.startOffset.compareTo(b.startOffset));
-  final children = <InlineSpan>[];
-  var cursor = 0;
 
   List<InlineSpan> segment(String slice, {Color? wash}) {
     final style = wash == null
@@ -978,20 +1047,42 @@ TextSpan _novelTextSpan({
     );
   }
 
+  // Split once on every highlight / flash edge, then paint each interval with
+  // the wash that covers it. Overlapping ranges blend instead of being cut.
+  final cuts = <int>{0, text.length};
   for (final h in sorted) {
-    final start = h.startOffset.clamp(0, text.length);
-    final end = h.endOffset.clamp(0, text.length);
-    if (end <= start || start < cursor) continue;
-    if (start > cursor) {
-      children.addAll(segment(text.substring(cursor, start)));
-    }
-    final wash = AppColors.highlight(h.color, Brightness.light)
-        .withValues(alpha: 0.35);
-    children.addAll(segment(text.substring(start, end), wash: wash));
-    cursor = end;
+    cuts
+      ..add(h.startOffset.clamp(0, text.length))
+      ..add(h.endOffset.clamp(0, text.length));
   }
-  if (cursor < text.length) {
-    children.addAll(segment(text.substring(cursor)));
+  if (hasFlash) {
+    cuts
+      ..add(flashStart.clamp(0, text.length))
+      ..add(flashEnd.clamp(0, text.length));
+  }
+  final points = cuts.toList()..sort();
+
+  final children = <InlineSpan>[];
+  for (var i = 0; i + 1 < points.length; i++) {
+    final start = points[i];
+    final end = points[i + 1];
+    if (end <= start) continue;
+    Color? wash;
+    for (final h in sorted) {
+      if (h.startOffset <= start && h.endOffset >= end) {
+        wash = AppColors.highlight(h.color, Brightness.light)
+            .withValues(alpha: 0.35);
+        break;
+      }
+    }
+    if (hasFlash && flashStart <= start && flashEnd >= end) {
+      final flash = AppColors.highlight(
+        'yellow',
+        Brightness.light,
+      ).withValues(alpha: flashAlpha);
+      wash = Color.alphaBlend(flash, wash ?? Colors.transparent);
+    }
+    children.addAll(segment(text.substring(start, end), wash: wash));
   }
   return TextSpan(style: base, children: children);
 }

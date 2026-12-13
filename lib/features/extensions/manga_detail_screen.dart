@@ -18,6 +18,7 @@ import '../../core/providers.dart';
 import '../../core/repositories/repositories.dart';
 import '../../core/isar/collections/track.dart';
 import '../../core/services/chapter_auto_delete.dart';
+import '../../core/services/connectivity_service.dart';
 import '../../core/services/download/chapter_download.dart';
 import '../../core/services/download/download_manager.dart';
 import '../../core/services/extension_source_resolve.dart';
@@ -805,12 +806,31 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
     }
   }
 
+  /// Small notice + automatic chapter fetch after the device reconnects.
+  void _handleBackOnline() {
+    if (!mounted || !_isCurrentBinding) return;
+    StashToast.show(
+      context,
+      message: 'Back online - refreshing chapters',
+      icon: Icons.cloud_done_outlined,
+    );
+    unawaited(_refreshFromSource(force: true));
+  }
+
   /// Fetches fresh data from the extension source and persists to Isar.
   /// After the write, [mangaDetailStreamProvider] and
   /// [mangaChaptersStreamProvider] re-emit automatically — the UI updates
   /// reactively via [_syncManga] / [_syncChapters].
   Future<void> _refreshFromSource({int? gen, bool force = false}) async {
     final expectedGen = gen ?? _loadGen;
+    // No network: keep whatever Isar has (including downloads) and stop the
+    // fetch banner. [_handleBackOnline] retries when the device reconnects.
+    if (!ref.read(isOnlineProvider)) {
+      if (mounted && expectedGen == _loadGen && _isCurrentBinding) {
+        ref.read(mangaDetailProvider.notifier).setLoading(false);
+      }
+      return;
+    }
     if (LocalCbzSource.isLocal(widget.sourceId)) {
       if (mounted && expectedGen == _loadGen && _isCurrentBinding) {
         ref.read(mangaDetailProvider.notifier)
@@ -2914,6 +2934,11 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
       );
     }
 
+    // Reconnected: say so briefly, then fetch fresh chapters automatically.
+    ref.listen<bool>(isOnlineProvider, (prev, next) {
+      if (prev == false && next == true) _handleBackOnline();
+    });
+
     // Mirror global download queue progress into this title's chapter rows.
     ref.listen(downloadManagerProvider, (_, snap) {
       _syncDownloadProgressFromQueue(
@@ -2938,6 +2963,9 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
     }
 
     final detail = ref.watch(mangaDetailProvider);
+    final online = ref.watch(isOnlineProvider);
+    // Offline: only downloaded chapters can be opened, so do not list the
+    // rest. The chapter header shows the offline chip in that case.
     final filteredChapters = _sortedChapters(
       detail.chapters
           .where(
@@ -2947,6 +2975,13 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
               detail.localChapters,
             ),
           )
+          .where((ch) {
+            if (online) return true;
+            final local = detail.localChapters[ch['url'] as String? ?? ''];
+            return local?['is_downloaded'] as bool? ??
+                ch['is_downloaded'] as bool? ??
+                false;
+          })
           .toList(),
     );
 
@@ -3207,6 +3242,42 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                       ),
                     ),
                   ),
+                if (!online && !detail.loading && !detail.offlineMode)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: Material(
+                        color: Colors.orange.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.cloud_off_outlined,
+                                size: 18,
+                                color: Colors.orange.shade300,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Offline - showing downloaded chapters only',
+                                  style: TextStyle(
+                                    color: c.textPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (detail.loading)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -3393,7 +3464,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                             ),
                           ),
                         ),
-                        if (detail.offlineMode) ...[
+                        if (detail.offlineMode || !online) ...[
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -3443,7 +3514,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                         hasScrollBody: false,
                         child: Center(
                           child: Text(
-                            detail.offlineMode
+                            detail.offlineMode || !online
                                 ? 'No downloaded chapters'
                                 : 'No chapters',
                             style: TextStyle(
