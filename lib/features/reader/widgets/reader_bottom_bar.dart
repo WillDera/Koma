@@ -20,6 +20,9 @@ class ReaderBottomBar extends StatelessWidget {
   final void Function(int) onPageChanged;
   final VoidCallback onSettings;
   final VoidCallback? onCropToggle;
+
+  /// True while crop / fit-to-screen is on, so the button shows its state.
+  final bool cropActive;
   final VoidCallback? onPreviousChapter;
   final VoidCallback? onNextChapter;
 
@@ -35,6 +38,7 @@ class ReaderBottomBar extends StatelessWidget {
     required this.onPageChanged,
     required this.onSettings,
     this.onCropToggle,
+    this.cropActive = false,
     this.onPreviousChapter,
     this.onNextChapter,
     this.onDownload,
@@ -167,12 +171,15 @@ class ReaderBottomBar extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _FloatAction(
-                  icon: Icons.crop_outlined,
-                  tooltip: 'Crop borders',
-                  onPressed: onCropToggle ?? onSettings,
-                ),
-                const SizedBox(width: 16),
+                if (onCropToggle != null) ...[
+                  _FloatAction(
+                    icon: Icons.crop_outlined,
+                    tooltip: 'Fit page to screen',
+                    active: cropActive,
+                    onPressed: onCropToggle!,
+                  ),
+                  const SizedBox(width: 16),
+                ],
                 _FloatAction(
                   icon: Icons.settings_rounded,
                   tooltip: 'Settings',
@@ -258,20 +265,27 @@ class _FloatAction extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
+  final bool active;
 
   const _FloatAction({
     required this.icon,
     required this.tooltip,
     required this.onPressed,
+    this.active = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return Material(
-      color: _readerChromeBg,
+      color: active ? c.accent : _readerChromeBg,
       shape: const CircleBorder(),
       child: IconButton(
-        icon: Icon(icon, color: _readerChromeFgMuted, size: 22),
+        icon: Icon(
+          icon,
+          color: active ? c.onAccent : _readerChromeFgMuted,
+          size: 22,
+        ),
         onPressed: onPressed,
         tooltip: tooltip,
       ),

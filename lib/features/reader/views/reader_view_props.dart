@@ -21,7 +21,10 @@ class ReaderViewProps {
   final ValueChanged<int> onPageChanged;
   final ValueChanged<int> onGoToPage;
   final VoidCallback onToggleToolbar;
-  final VoidCallback onLongPress;
+  /// Long press on page [index]. The press must act on that page, not on
+  /// whichever page the indicator says is current (in strip modes the top
+  /// visible page is often one or two above the pressed strip).
+  final ValueChanged<int> onLongPressAt;
   final ValueChanged<int> onRetryPage;
 
   /// Bumped per-page when the user taps Reload so image widgets remount.
@@ -39,7 +42,7 @@ class ReaderViewProps {
     required this.onPageChanged,
     required this.onGoToPage,
     required this.onToggleToolbar,
-    required this.onLongPress,
+    required this.onLongPressAt,
     required this.onRetryPage,
     this.pageRetryTokens = const {},
     this.onItemHeightChanged,

@@ -46,12 +46,12 @@ class MangaImageViewWebtoon extends StatelessWidget {
       scrollOffsetController: scrollOffsetController,
       scrollDirection: Axis.vertical,
       itemCount: pages.length + 1, // +1 for bottom spacer
-      // Bound how many off-screen strips stay mounted. Each live page pins a
-      // decoded bitmap in ImageCache (live images resist LRU eviction), so a
-      // deep cache extent lets a long chapter accumulate memory as you scroll.
-      // 600 ≈ 1–2 screen heights of prefetch — enough for seamless flings
-      // without holding a dozen strips alive.
-      minCacheExtent: 600,
+      // Build three screens beyond the viewport (the package defaults to two).
+      // Strips in that window decode and get their real height before they
+      // reach the screen, so a fast scroll never meets a strip that is still
+      // a placeholder. Decoding is at display width, so the memory is a few
+      // MB, not a dozen full-resolution bitmaps.
+      minCacheExtent: MediaQuery.sizeOf(context).height * 3,
       itemBuilder: (context, index) {
         if (index >= pages.length) {
           return const SizedBox(height: 200); // bottom spacer
@@ -63,13 +63,17 @@ class MangaImageViewWebtoon extends StatelessWidget {
             readerMode: props.settings.readingMode,
           );
         }
+        // Key by chapter and page number, not by flat index: a chapter
+        // prepended above shifts every flat index, and index keys remount the
+        // whole visible list (lost scroll anchor, reloaded strips).
         Widget image = KeyedSubtree(
           key: ValueKey(
-            'webtoon-$index-r${props.pageRetryTokens[index] ?? 0}',
+            'page-${page.chapter?.id ?? 0}-${page.index}'
+            '-r${props.pageRetryTokens[index] ?? 0}',
           ),
           child: GestureDetector(
             onTap: props.onToggleToolbar,
-            onLongPress: props.onLongPress,
+            onLongPress: () => props.onLongPressAt(index),
             behavior: HitTestBehavior.opaque,
             child: ReaderPageImage(
               page: page,

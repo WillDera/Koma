@@ -119,13 +119,14 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   // ── Webtoon scroll anchoring ─────────────────────────────────────
   // Scroll offset is measured from the top of the list, so any height
-  // change *above* the viewport (16:9 placeholder → full strip) shifts
-  // what the fixed offset points at. Compensate by moving the offset by
-  // the same delta — never jumpTo a remembered index, which fights an
-  // active drag and pins the user in place.
-
-  /// Flat index of the topmost partially-visible webtoon item.
-  int? _anchorIndex;
+  // change *above* the viewport (placeholder → decoded strip) shifts what
+  // the fixed offset points at. Compensate by moving the offset by the same
+  // delta — never jumpTo a remembered index, which fights an active drag and
+  // pins the user in place. Which items count as "above" comes from the live
+  // layout positions, never from a remembered anchor index: during a fling
+  // the anchor lags a frame or two, and a strip that is really *below* the
+  // viewport would be treated as above and add its full height to the
+  // offset. That is the jump that skips pages in webtoon mode.
 
   /// Coalesced height-delta of items above the viewport, applied next frame.
   double _pendingHeightDelta = 0;
@@ -238,7 +239,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     _itemPositionsListener.itemPositions.removeListener(_onWebtoonScroll);
     WidgetsBinding.instance.removeObserver(this);
-    _anchorIndex = null;
     _pageCtrl.dispose();
     _currentPageNotifier.dispose();
     _showToolbar.dispose();
@@ -529,8 +529,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   Future<void> _load() async {
     final session = _loadSession;
-    // Fresh page list — scroll anchor and pending corrections are invalid.
-    _anchorIndex = null;
+    // Fresh page list — pending height corrections are invalid.
     _pendingHeightDelta = 0;
     _heightDeltaScheduled = false;
     try {
@@ -896,8 +895,31 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// Coalesced into one offset adjustment per frame.
   void _onItemHeightChanged(int index, double delta) {
     if (delta == 0) return;
-    final anchor = _anchorIndex;
-    if (anchor == null || index >= anchor) return;
+    // Only a strip above the viewport top can shift what is on screen. A strip
+    // that starts on screen or below grows downward, off screen, so its height
+    // must not be added to the scroll offset.
+    //
+    // Items are ordered, so anything with a smaller index than the first
+    // visible strip is above the screen even when the listener has already
+    // dropped it from its list. The first visible strip counts as above only
+    // while its top edge is above the screen top. Positions come from the last
+    // layout, so they can lag behind a fast fling: a stale answer here means a
+    // missed correction (a small shift), never a wrong one (a skipped page).
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    var firstVisible = positions.first.index;
+    ItemPosition? firstVisiblePosition;
+    for (final p in positions) {
+      if (p.index <= firstVisible) {
+        firstVisible = p.index;
+        firstVisiblePosition = p;
+      }
+    }
+    if (index > firstVisible) return;
+    if (index == firstVisible &&
+        (firstVisiblePosition?.itemLeadingEdge ?? 0) >= 0) {
+      return;
+    }
 
     _pendingHeightDelta += delta;
     if (_heightDeltaScheduled) return;
@@ -924,7 +946,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     if (positions.isEmpty) return;
 
     final top = _topmostVisible(positions);
-    _anchorIndex = top.index;
 
     final flatIndex = top.index;
     if (flatIndex >= _pages.length) return;
@@ -1505,7 +1526,15 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   }
 
   void _toggleCropBorders() {
-    setState(() => _settings.cropBorders = !_settings.cropBorders);
+    // Replace the settings object instead of mutating it. The views compare
+    // old and new settings to detect a crop change; with a mutation both sides
+    // point at the same object, the change looks like no change, and nothing
+    // re-renders.
+    setState(
+      () => _settings = _settings.copyWith(
+        cropBorders: !_settings.cropBorders,
+      ),
+    );
     _saveSettings();
   }
 
@@ -1534,10 +1563,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     });
   }
 
-  Future<Uint8List?> _bytesForCurrentPage() async {
-    final current = _currentPageNotifier.value;
-    if (current >= _pages.length) return null;
-    final page = _pages[current];
+  Future<Uint8List?> _bytesForPage(int index) async {
+    if (index < 0 || index >= _pages.length) return null;
+    final page = _pages[index];
     final local = page.localPath ?? page.resolvedFilePath;
     if (local != null && local.isNotEmpty) {
       final file = File(local);
@@ -1559,21 +1587,27 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     return streamed.stream.toBytes();
   }
 
-  String _galleryFileName(int pageIndex) {
-    final chapter = _currentChapter?.name ?? widget.chapterName;
+  String _galleryFileName(int index) {
+    // Name the file after the page's own chapter: a long press in a strip can
+    // land on a preloaded chapter that is not the tracked one.
+    final chapter =
+        (index >= 0 && index < _pages.length
+            ? _pages[index].chapter?.name
+            : null) ??
+        _currentChapter?.name ??
+        widget.chapterName;
     final manga = widget.mangaUrl.split('/').lastWhere(
       (s) => s.isNotEmpty,
       orElse: () => 'manga',
     );
     final safeManga = manga.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final safeChapter = chapter.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    return '$safeManga - $safeChapter - ${pageIndex + 1}.jpg';
+    return '$safeManga - $safeChapter - ${index + 1}.jpg';
   }
 
-  Future<void> _saveCurrentPage() async {
-    final current = _currentPageNotifier.value;
+  Future<void> _saveCurrentPage(int index) async {
     try {
-      final bytes = await _bytesForCurrentPage();
+      final bytes = await _bytesForPage(index);
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1582,7 +1616,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         }
         return;
       }
-      final name = _galleryFileName(current);
+      final name = _galleryFileName(index);
       final uri = await MediaExportService().saveToGallery(
         bytes: bytes,
         displayName: name,
@@ -1607,10 +1641,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
   }
 
-  Future<void> _shareCurrentPage() async {
-    final current = _currentPageNotifier.value;
+  Future<void> _shareCurrentPage(int index) async {
     try {
-      final bytes = await _bytesForCurrentPage();
+      final bytes = await _bytesForPage(index);
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1621,7 +1654,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       }
       await MediaExportService().shareImage(
         bytes: bytes,
-        displayName: _galleryFileName(current),
+        displayName: _galleryFileName(index),
       );
     } catch (e) {
       if (mounted) {
@@ -1632,10 +1665,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
   }
 
-  void _copyCurrentPage() {
-    final current = _currentPageNotifier.value;
-    if (current >= _pages.length) return;
-    final page = _pages[current];
+  void _copyPage(int index) {
+    if (index < 0 || index >= _pages.length) return;
+    final page = _pages[index];
     final text = page.imageUrl.isNotEmpty
         ? page.imageUrl
         : (page.localPath ?? '');
@@ -1646,18 +1678,22 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     ).showSnackBar(const SnackBar(content: Text('Copied')));
   }
 
-  void _showLongPressMenu() {
+  /// Opens the page actions for the page that was actually pressed.
+  ///
+  /// Strip modes used to act on the page indicator's index, which is the
+  /// topmost visible strip — often one or two strips above the finger, so the
+  /// saved or shared image was the one above the pressed section.
+  void _showLongPressMenu(int index) {
     if (!_settings.showActionsOnLongTap) return;
-    final page = _currentPageNotifier.value < _pages.length
-        ? _pages[_currentPageNotifier.value]
-        : null;
+    if (index < 0 || index >= _pages.length) return;
+    final page = _pages[index];
     ImageActionsDialog.show(
       context,
-      imageUrl: page?.imageUrl,
-      localPath: page?.localPath,
-      onSave: _saveCurrentPage,
-      onShare: _shareCurrentPage,
-      onCopyUrl: _copyCurrentPage,
+      imageUrl: page.imageUrl,
+      localPath: page.localPath,
+      onSave: () => _saveCurrentPage(index),
+      onShare: () => _shareCurrentPage(index),
+      onCopyUrl: () => _copyPage(index),
     );
   }
 
@@ -1670,7 +1706,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     onPageChanged: _onPageChanged,
     onGoToPage: _goToPage,
     onToggleToolbar: _toggleToolbar,
-    onLongPress: _showLongPressMenu,
+    onLongPressAt: _showLongPressMenu,
     onRetryPage: _retryPage,
     pageRetryTokens: Map<int, int>.from(_pageRetryTokens),
     onItemHeightChanged: _onItemHeightChanged,
@@ -1846,7 +1882,12 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                             showNavigator: _settings.showPageNavigator,
                             onPageChanged: _goToPage,
                             onSettings: _showSettings,
-                            onCropToggle: _toggleCropBorders,
+                            // Crop fits a page to the screen. Strip modes
+                            // have no page box to fill, so they hide it.
+                            onCropToggle: isContinuous
+                                ? null
+                                : _toggleCropBorders,
+                            cropActive: _settings.cropBorders,
                             onDownload: _canDownloadChapters
                                 ? _showDownloadSheet
                                 : null,

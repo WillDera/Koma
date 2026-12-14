@@ -248,6 +248,12 @@ class _MangaImageViewPagedState extends State<MangaImageViewPaged> {
     final hPad = (MediaQuery.of(context).size.width * padding) / 2;
     final vPad = (MediaQuery.of(context).size.height * padding) / 2;
 
+    // Crop fills the screen: white edges are trimmed and the panel is scaled
+    // until it covers the viewport (no letterbox), so the toolbar button has a
+    // visible effect in L→R / R→L. Book mode keeps both pages inside their
+    // half of the spread, so it stays on contain.
+    final fitToScreen = settings.cropBorders && !widget.bookMode;
+
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
       child: SubsamplingScaleImageView(
@@ -260,9 +266,13 @@ class _MangaImageViewPagedState extends State<MangaImageViewPaged> {
         cropBorders: settings.cropBorders,
         // Book mode starts zoomed out (contain). Pinch to zoom in; double-tap
         // fits the panel to the half-spread cell (centerCrop).
-        fit: BoxFit.contain,
-        minimumScaleType: ScaleType.centerInside,
-        initialScaleType: ScaleType.centerInside,
+        fit: fitToScreen ? BoxFit.cover : BoxFit.contain,
+        minimumScaleType: fitToScreen
+            ? ScaleType.centerCrop
+            : ScaleType.centerInside,
+        initialScaleType: fitToScreen
+            ? ScaleType.centerCrop
+            : ScaleType.centerInside,
         doubleTapScaleType:
             settings.disableDoubleTap ? null : ScaleType.centerCrop,
         panEnabled: !settings.disableDoubleTap || !settings.disableZoomOut,
@@ -362,7 +372,7 @@ class ReaderTapZones extends StatelessWidget {
 
     Widget zone(VoidCallback onTap) => GestureDetector(
       onTap: onTap,
-      onLongPress: props.onLongPress,
+      onLongPress: () => props.onLongPressAt(current.value),
       behavior: HitTestBehavior.translucent,
       child: const SizedBox.expand(),
     );
