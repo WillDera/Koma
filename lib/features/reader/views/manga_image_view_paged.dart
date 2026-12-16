@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/utils/custom_extended_image_provider.dart';
 import '../models/page_data.dart';
 import '../reader_settings_sheet.dart';
 import '../subsampling_scale_image_view/subsampling_scale_image_view.dart';
@@ -229,13 +228,7 @@ class _MangaImageViewPagedState extends State<MangaImageViewPaged> {
       imageProvider = FileImage(File(page.resolvedFilePath!));
       resolvedFilePath = page.resolvedFilePath;
     } else if (page.imageUrl.isNotEmpty) {
-      imageProvider = CustomExtendedNetworkImageProvider(
-        page.imageUrl,
-        headers: page.headers,
-        cacheMaxAge: const Duration(days: 7),
-        imageCacheFolderName: 'cacheimagemanga',
-        showCloudFlareError: true,
-      );
+      imageProvider = page.networkImageProvider()!;
       resolvedFilePath = page.resolvedFilePath;
     } else {
       return _BrokenPage(

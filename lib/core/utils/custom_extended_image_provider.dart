@@ -85,6 +85,13 @@ void clearEncodedImageMemoryCache() {
   _memoryCache.clear();
 }
 
+/// Network downloads in progress, keyed by cache folder and cache key.
+///
+/// The reader's ordered prefetch and the strip that mounts a frame later ask
+/// for the same page at the same time. Without this map both would start
+/// their own HTTP request and the page would download twice.
+final _inFlightLoads = <String, Future<Uint8List?>>{};
+
 /// Cache metadata for LRU eviction.
 class _CacheMetadata {
   final String path;
@@ -382,18 +389,37 @@ class CustomExtendedNetworkImageProvider
       }
     }
 
-    // Load from network.
+    // Load from network. Join a download that is already in flight for this
+    // key instead of starting a second request for the same bytes.
     if (data == null) {
-      data = await _loadNetwork(key, chunkEvents);
-      if (data != null) {
-        // Evict old cache if needed before writing.
-        await _CacheManager.evictOldestIfNeeded(cacheImagesDirectory);
+      final flightKey = '${cacheImagesDirectory.path}/$md5Key';
+      final pending = _inFlightLoads[flightKey];
+      if (pending != null) {
+        return await pending;
+      }
+      final future = () async {
+        final fetched = await _loadNetwork(key, chunkEvents);
+        if (fetched != null) {
+          // Evict old cache if needed before writing.
+          await _CacheManager.evictOldestIfNeeded(cacheImagesDirectory);
 
-        // Cache image file.
-        await File(join(cacheImagesDirectory.path, md5Key)).writeAsBytes(data);
+          // Cache image file.
+          await File(
+            join(cacheImagesDirectory.path, md5Key),
+          ).writeAsBytes(fetched);
 
-        // Store in memory cache.
-        _memoryCache.put(md5Key, data);
+          // Store in memory cache.
+          _memoryCache.put(md5Key, fetched);
+        }
+        return fetched;
+      }();
+      _inFlightLoads[flightKey] = future;
+      try {
+        data = await future;
+      } finally {
+        if (identical(_inFlightLoads[flightKey], future)) {
+          _inFlightLoads.remove(flightKey);
+        }
       }
     }
 

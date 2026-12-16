@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/utils/custom_extended_image_provider.dart';
 import '../../../widgets/page_download_meter.dart';
 import '../models/page_data.dart';
 
@@ -35,7 +34,6 @@ class ReaderPageImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final imgUrl = page.imageUrl;
     final localPath = page.localPath;
 
     if (webtoon) {
@@ -56,18 +54,10 @@ class ReaderPageImage extends StatelessWidget {
           onRetry: onRetry,
         );
       }
-      if (imgUrl.isEmpty) return _brokenBox();
+      final network = page.networkImageProvider();
+      if (network == null) return _brokenBox();
       return WebtoonStripFrame(
-        provider: ResizeImage(
-          CustomExtendedNetworkImageProvider(
-            imgUrl,
-            headers: page.headers,
-            cacheMaxAge: const Duration(days: 7),
-            imageCacheFolderName: 'cacheimagemanga',
-            showCloudFlareError: true,
-          ),
-          width: decodeWidth,
-        ),
+        provider: ResizeImage(network, width: decodeWidth),
         onRetry: onRetry,
       );
     }
@@ -83,14 +73,10 @@ class ReaderPageImage extends StatelessWidget {
         errorBuilder: (_, _, _) => _retryColumn(),
       );
     }
+    final network = page.networkImageProvider();
+    if (network == null) return _brokenBox();
     return Image(
-      image: CustomExtendedNetworkImageProvider(
-        page.imageUrl,
-        headers: page.headers,
-        cacheMaxAge: const Duration(days: 7),
-        imageCacheFolderName: 'cacheimagemanga',
-        showCloudFlareError: true,
-      ),
+      image: network,
       fit: fit,
       width: double.infinity,
       height: double.infinity,
@@ -154,7 +140,7 @@ class WebtoonStripFrame extends StatefulWidget {
   final ImageProvider provider;
   final VoidCallback? onRetry;
 
-  const WebtoonStripFrame({required this.provider, this.onRetry});
+  const WebtoonStripFrame({super.key, required this.provider, this.onRetry});
 
   @override
   State<WebtoonStripFrame> createState() => WebtoonStripFrameState();

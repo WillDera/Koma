@@ -1,5 +1,6 @@
 import '../../../core/models/manga_page.dart';
 import '../../../core/models/manga_chapter.dart';
+import '../../../core/utils/custom_extended_image_provider.dart';
 
 /// Unified page data representing any item in the reader's flat page list.
 ///
@@ -85,4 +86,27 @@ class PageData {
   int get index => mangaPage?.index ?? 0;
   String get imageUrl => mangaPage?.imageUrl ?? '';
   Map<String, String>? get headers => mangaPage?.headers;
+
+  /// Network provider for this page with the reader's shared cache settings.
+  ///
+  /// One place for URL, headers, cache age and cache folder, so the strip,
+  /// the paged view, the retry action and the ordered prefetch read and write
+  /// the same cache file. Null when the page has no URL.
+  ///
+  /// [showCloudFlareError] is false for the silent background prefetch, where
+  /// a dialog must not interrupt reading.
+  CustomExtendedNetworkImageProvider? networkImageProvider({
+    bool showCloudFlareError = true,
+    bool printError = true,
+  }) {
+    if (imageUrl.isEmpty) return null;
+    return CustomExtendedNetworkImageProvider(
+      imageUrl,
+      headers: headers,
+      cacheMaxAge: const Duration(days: 7),
+      imageCacheFolderName: 'cacheimagemanga',
+      showCloudFlareError: showCloudFlareError,
+      printError: printError,
+    );
+  }
 }

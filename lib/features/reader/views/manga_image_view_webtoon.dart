@@ -46,12 +46,17 @@ class MangaImageViewWebtoon extends StatelessWidget {
       scrollOffsetController: scrollOffsetController,
       scrollDirection: Axis.vertical,
       itemCount: pages.length + 1, // +1 for bottom spacer
-      // Build three screens beyond the viewport (the package defaults to two).
-      // Strips in that window decode and get their real height before they
-      // reach the screen, so a fast scroll never meets a strip that is still
-      // a placeholder. Decoding is at display width, so the memory is a few
-      // MB, not a dozen full-resolution bitmaps.
-      minCacheExtent: MediaQuery.sizeOf(context).height * 3,
+      // Build eight screens beyond the viewport (the package defaults to
+      // two). Mangayomi uses pagePreloadAmount * 2, which is twelve screens by
+      // default; eight keeps a long chapter warm without holding every strip
+      // decoded. Strips in that window decode and get their real height
+      // before they reach the screen, so a fast scroll never meets a strip
+      // that is still a placeholder. Decoding is at display width, so the
+      // memory stays modest.
+      minCacheExtent: MediaQuery.sizeOf(context).height * 8,
+      // Same physics as mangayomi's webtoon list, so a fling stops at the
+      // end of the content instead of bouncing and shifting the scroll offset.
+      physics: const ClampingScrollPhysics(),
       itemBuilder: (context, index) {
         if (index >= pages.length) {
           return const SizedBox(height: 200); // bottom spacer

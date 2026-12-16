@@ -34,7 +34,6 @@ import '../../core/services/security_prefs.dart';
 import '../../core/services/stats_service.dart';
 import '../../core/services/trackers/track_chapter_use_case.dart';
 import '../../core/services/trackers/track_sync_feedback.dart';
-import '../../core/utils/custom_extended_image_provider.dart';
 import '../../eval/dispatch_service.dart';
 import '../../eval/models/m_chapter.dart';
 import '../../eval/models/m_source.dart';
@@ -154,6 +153,13 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// Number of pages from the end that trigger preload.
   final int _pagePreloadAmount = 5;
 
+  /// Bumped when a new prefetch pass starts, so older workers stop.
+  int _prefetchSessionId = 0;
+
+  /// Pages to warm ahead of the current page, and a little behind it.
+  static const int _prefetchForward = 6;
+  static const int _prefetchBackward = 2;
+
   ReaderSettings _settings = ReaderSettings();
   bool _seriesReadingModeSaved = false;
   Timer? _autoScrollTimer;
@@ -226,6 +232,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   void dispose() {
     _leftReader = true;
     _loadSession++;
+    _prefetchSessionId++;
     _isNextChapterPreloading = false;
     _cacheLoadedPages();
     _saveTimer?.cancel();
@@ -567,6 +574,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         await _initProgress();
         if (!_isLive(session)) return;
         _startReadingTimer();
+        _prefetchPagesInOrder(); // intentionally not awaited
         _proactivePreload();
         _updateBookmarkState();
         return;
@@ -600,6 +608,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       await _initProgress();
       if (!_isLive(session)) return;
       _startReadingTimer();
+      _prefetchPagesInOrder(); // intentionally not awaited
       _proactivePreload();
       _updateBookmarkState();
     } catch (e) {
@@ -1144,6 +1153,64 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
   }
 
+  // ── Ordered page prefetch ──
+
+  /// Warms the disk cache for the pages around the current one, in reading
+  /// order, before the list builds and starts every visible page at once.
+  ///
+  /// Three workers take pages from one ordered queue: forward from the
+  /// current page, then a little back. Each page's bytes go through
+  /// [CustomExtendedNetworkImageProvider.getNetworkImageData], which writes
+  /// the same cache file the strip later reads. Without this, the cache
+  /// window fires all requests in one frame and fast pages can finish first,
+  /// so the pages the reader needs next are the slowest to arrive.
+  ///
+  /// Port of mangayomi's `_prefetchPagesInOrder` (reader_view.dart).
+  Future<void> _prefetchPagesInOrder() async {
+    final sessionId = ++_prefetchSessionId;
+    final list = _pages;
+    if (list.isEmpty) return;
+    final startIdx = _currentPageNotifier.value.clamp(0, list.length - 1);
+    final forwardLimit = (startIdx + _prefetchForward).clamp(
+      0,
+      list.length - 1,
+    );
+    final backwardLimit = (startIdx - _prefetchBackward).clamp(
+      0,
+      list.length - 1,
+    );
+    final queue = <int>[
+      for (var i = startIdx; i <= forwardLimit; i++) i,
+      for (var i = startIdx - 1; i >= backwardLimit; i--) i,
+    ];
+
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        if (sessionId != _prefetchSessionId || !_isLive(_loadSession)) {
+          return;
+        }
+        final page = list[queue.removeAt(0)];
+        if (page.isTransitionPage) continue;
+        // Local pages need no download.
+        final local = page.localPath;
+        if (local != null && local.isNotEmpty) continue;
+        if (!page.imageUrl.startsWith('http')) continue;
+        final provider = page.networkImageProvider(
+          showCloudFlareError: false,
+          printError: false,
+        );
+        if (provider == null) continue;
+        try {
+          await provider.getNetworkImageData();
+        } catch (_) {
+          // Best effort: a failed warm-up must not disturb the reader.
+        }
+      }
+    }
+
+    await Future.wait([worker(), worker(), worker()]);
+  }
+
   // ── Seamless next-chapter preloading ──
 
   /// Proactively starts loading the next chapter at reader init.
@@ -1196,6 +1263,8 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         _isNextChapterPreloading = false;
         return;
       }
+      // Warm the pages that are now within reach after the chapter grew.
+      _prefetchPagesInOrder(); // intentionally not awaited
       _isNextChapterPreloading = false;
     } catch (_) {
       _isNextChapterPreloading = false;
@@ -1546,17 +1615,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     if (index < 0 || index >= _pages.length) return;
     final page = _pages[index];
     page.resolvedFilePath = null;
-    final url = page.imageUrl;
-    if (url.startsWith('http')) {
+    final provider = page.networkImageProvider(showCloudFlareError: false);
+    if (page.imageUrl.startsWith('http') && provider != null) {
       PaintingBinding.instance.imageCache.clearLiveImages();
-      unawaited(
-        CustomExtendedNetworkImageProvider(
-          url,
-          headers: page.headers,
-          cacheMaxAge: const Duration(days: 7),
-          imageCacheFolderName: 'cacheimagemanga',
-        ).evict(),
-      );
+      unawaited(provider.evict());
     }
     setState(() {
       _pageRetryTokens[index] = (_pageRetryTokens[index] ?? 0) + 1;
