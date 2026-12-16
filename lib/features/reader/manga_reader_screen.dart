@@ -178,6 +178,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   @override
   void initState() {
     super.initState();
+    final openedMangaId = widget.mangaId;
+    if (openedMangaId != null) {
+      ref.read(libraryProvider.notifier).noteOpened('m:$openedMangaId');
+    }
     _keiyoushi = ref.read(keiyoushiServiceProvider);
     _dispatch = ref.read(extensionServiceProvider);
     _repos = ref.read(repositoriesProvider);

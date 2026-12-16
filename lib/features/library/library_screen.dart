@@ -402,6 +402,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> with RouteAware {
               books: visible.books,
               novels: visible.novels,
               mangas: visible.mangas,
+              shelfMangas: visible.shelfMangas,
               groups: visible.groups,
               mangaThumbnails: _mangaThumbnails,
               bookCover: bookFileCover,

@@ -143,11 +143,11 @@ class SimpleLibraryItem {
 
   String get sortAuthor {
     if (isBook) return (book!.author ?? '').toLowerCase();
-    return (manga!.author ?? manga!.artist ?? '').toLowerCase();
+    final author = manga!.author?.trim() ?? '';
+    if (author.isNotEmpty) return author.toLowerCase();
+    return (manga!.artist ?? '').trim().toLowerCase();
   }
 
-  double get progressValue =>
-      isBook ? book!.progress : manga!.readingStatus.toDouble();
 }
 
 /// The library lists after [LibraryQuery] is applied.
@@ -156,6 +156,7 @@ class LibraryVisible {
     this.books = const [],
     this.novels = const [],
     this.mangas = const [],
+    this.shelfMangas = const [],
     this.groups = const [],
     this.simpleItems = const [],
   });
@@ -163,6 +164,10 @@ class LibraryVisible {
   final List<Book> books;
   final List<Manga> novels;
   final List<Manga> mangas;
+
+  /// Novels and manga/comics merged in the active sort order, for the hub
+  /// "From your shelf" face.
+  final List<Manga> shelfMangas;
   final List<LibraryGroupInfo> groups;
   final List<SimpleLibraryItem> simpleItems;
 }
@@ -238,6 +243,22 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
   );
 
   // ── Manga + novels ─────────────────────────────────────────────────
+  String mangaAuthor(Manga m) {
+    final author = m.author?.trim() ?? '';
+    if (author.isNotEmpty) return author.toLowerCase();
+    return (m.artist ?? '').trim().toLowerCase();
+  }
+
+  double mangaProgress(Manga m) => state.mangaProgress[m.id] ?? 0.0;
+
+  int compareManga(Manga a, Manga b) => switch (query.sort) {
+    LibrarySortType.alphabetical => a.name.toLowerCase().compareTo(
+      b.name.toLowerCase(),
+    ),
+    LibrarySortType.author => mangaAuthor(a).compareTo(mangaAuthor(b)),
+    LibrarySortType.progress => mangaProgress(b).compareTo(mangaProgress(a)),
+  };
+
   List<Manga> filterMangas(List<Manga> source, String rawQuery) {
     final q = rawQuery.trim().toLowerCase();
     final out = <Manga>[];
@@ -264,23 +285,13 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
       }
       out.add(manga);
     }
-    out.sort(
-      (a, b) => switch (query.sort) {
-        LibrarySortType.alphabetical => a.name.toLowerCase().compareTo(
-          b.name.toLowerCase(),
-        ),
-        LibrarySortType.author =>
-          (a.author ?? a.artist ?? '').toLowerCase().compareTo(
-            (b.author ?? b.artist ?? '').toLowerCase(),
-          ),
-        LibrarySortType.progress => b.readingStatus.compareTo(a.readingStatus),
-      },
-    );
+    out.sort(compareManga);
     return out;
   }
 
   final novels = filterMangas(state.novelMangas, bookQuery);
   final mangas = filterMangas(state.comicMangas, mangaQuery);
+  final shelfMangas = [...novels, ...mangas]..sort(compareManga);
 
   // ── Groups ─────────────────────────────────────────────────────────
   final mangasById = {for (final m in state.mangas) m.id: m};
@@ -328,6 +339,7 @@ LibraryVisible _computeVisible(LibraryState state, LibraryQuery query) {
     books: books,
     novels: novels,
     mangas: mangas,
+    shelfMangas: shelfMangas,
     groups: groups,
     simpleItems: simpleItems,
   );
@@ -408,11 +420,16 @@ List<SimpleLibraryItem> _buildSimpleItems(
     LibraryTypePriority.novels => a.isNovel ? 0 : 1,
   };
 
+  double progressOf(SimpleLibraryItem item) => item.isBook
+      ? item.book!.progress
+      : (state.mangaProgress[item.manga!.id] ?? 0.0);
+
   int sortRank(SimpleLibraryItem a, SimpleLibraryItem b) =>
       switch (query.sort) {
         LibrarySortType.alphabetical => a.sortTitle.compareTo(b.sortTitle),
         LibrarySortType.author => a.sortAuthor.compareTo(b.sortAuthor),
-        LibrarySortType.progress => b.progressValue.compareTo(a.progressValue),
+        LibrarySortType.progress =>
+          progressOf(b).compareTo(progressOf(a)),
       };
 
   final all = [...books, ...mangaLike];

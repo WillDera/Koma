@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 
 import '../core/models/manga.dart';
 import '../core/providers.dart';
-import '../features/library/library_provider.dart';
 import '../core/recommendations/library_hub_models.dart';
 import '../core/recommendations/library_hub_providers.dart';
 import '../core/recommendations/koma_catalog_source.dart';
@@ -36,12 +35,21 @@ class LibraryHubRing extends ConsumerStatefulWidget {
     super.key,
     required this.snapshot,
     this.mangaThumbnails = const {},
+    this.newChapters = const {},
+    this.mangaIdByTitle = const {},
     this.minimalChrome = false,
     this.loading = false,
   });
 
   final LibraryHubSnapshot snapshot;
   final Map<int, String?> mangaThumbnails;
+
+  /// mangaId → count of unopened chapters, passed in so the hub does not watch
+  /// the whole library provider per card.
+  final Map<int, int> newChapters;
+
+  /// Lower-case title → manga id, for recommendation rows without a ref.
+  final Map<String, int> mangaIdByTitle;
   final bool minimalChrome;
   final bool loading;
 
@@ -211,6 +219,8 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
         rightCover: _coverImage(faces[rightIdx].coverEntry),
         rightRect: rightRect,
         mangaThumbnails: widget.mangaThumbnails,
+        newChapters: widget.newChapters,
+        mangaIdByTitle: widget.mangaIdByTitle,
         onOpenEntry: (e) => openLibraryHubEntry(context, ref, e),
         onRead: () => _onRead(face),
         // Restore orbit as soon as dismiss starts — no peel-in on close.
@@ -258,23 +268,21 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
     }
     final bookPath = entry.book?.coverPath?.trim();
     if (bookPath != null && bookPath.isNotEmpty) {
-      // Match library rails: only require the file when treating as local.
       if (hubCoverIsLocalFile(bookPath)) {
-        if (hubLocalCoverExists(bookPath)) {
-          return ResizeImage(
-            FileImage(File(hubLocalCoverPath(bookPath))),
-            width: 600,
-          );
-        }
-      } else {
-        return coverProvider(bookPath);
+        return ResizeImage(
+          FileImage(File(hubLocalCoverPath(bookPath))),
+          width: kMangaCoverDecodeWidth,
+        );
       }
+      return coverProvider(bookPath);
     }
     final url = hubCoverUrl(entry);
     if (url == null || url.isEmpty) return null;
     if (hubCoverIsLocalFile(url)) {
-      if (!hubLocalCoverExists(url)) return null;
-      return ResizeImage(FileImage(File(hubLocalCoverPath(url))), width: 600);
+      return ResizeImage(
+        FileImage(File(hubLocalCoverPath(url))),
+        width: kMangaCoverDecodeWidth,
+      );
     }
     return coverProvider(url);
   }
@@ -296,8 +304,8 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
       });
 
     return GestureDetector(
-      // The whole For you block owns the pointer. Vertical drags are eaten
-      // so the library list cannot scroll or pull-to-refresh from here.
+      // Only horizontal swipes turn the ring. Vertical drags stay free so the
+      // library list scrolls and pull-to-refreshes from anywhere in the hub.
       behavior: HitTestBehavior.opaque,
       onHorizontalDragStart: (d) {
         _settle.stop();
@@ -340,9 +348,6 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
         _pendingDx = 0;
         _velocity = 0;
       },
-      onVerticalDragStart: (_) {},
-      onVerticalDragUpdate: (_) {},
-      onVerticalDragEnd: (_) {},
       // Isolate hub raster (orbit transforms, card shadows) from the
       // library scroll layer so cover loads don't repaint the page.
       child: RepaintBoundary(
@@ -462,10 +467,12 @@ class _LibraryHubRingState extends ConsumerState<LibraryHubRing>
     final scale = 0.78 + 0.22 * depth;
     final opacity = 0.55 + 0.45 * depth;
     final y = (1 - depth) * 10;
-    final library = ref.watch(libraryProvider);
-    final mangaId = _hubMangaId(face.coverEntry, library);
+    final mangaId = _hubMangaId(
+      face.coverEntry,
+      widget.mangaIdByTitle,
+    );
     final newChapterCount =
-        mangaId == null ? 0 : (library.newChapters[mangaId] ?? 0);
+        mangaId == null ? 0 : (widget.newChapters[mangaId] ?? 0);
 
     Widget card = _HubSectionCard(
       face: face,
@@ -662,18 +669,12 @@ class _HubSectionCard extends StatelessWidget {
 
 /// Library manga id for a hub card, including recommendation rows that only
 /// carry a title.
-int? _hubMangaId(LibraryHubEntry? entry, LibraryState library) {
+int? _hubMangaId(LibraryHubEntry? entry, Map<String, int> idByTitle) {
   final direct = entry?.mangaRef?.id ?? 0;
   if (direct > 0) return direct;
   final title = entry?.title.trim().toLowerCase() ?? '';
   if (title.isEmpty) return null;
-  for (final manga in library.mangas) {
-    if (manga.name.trim().toLowerCase() == title) return manga.id;
-  }
-  for (final manga in library.allMangas) {
-    if (manga.name.trim().toLowerCase() == title) return manga.id;
-  }
-  return null;
+  return idByTitle[title];
 }
 
 /// Opens last-read chapter / reader for a hub entry.
@@ -836,6 +837,8 @@ Future<void> showLibraryHubExpand(
   required ImageProvider? rightCover,
   Rect? rightRect,
   Map<int, String?> mangaThumbnails = const {},
+  Map<int, int> newChapters = const {},
+  Map<String, int> mangaIdByTitle = const {},
   required Future<void> Function(LibraryHubEntry) onOpenEntry,
   required Future<void> Function() onRead,
   VoidCallback? onDismissStart,
@@ -860,6 +863,8 @@ Future<void> showLibraryHubExpand(
           rightCover: rightCover,
           rightRect: rightRect,
           mangaThumbnails: mangaThumbnails,
+          newChapters: newChapters,
+          mangaIdByTitle: mangaIdByTitle,
           animation: anim,
           onOpenEntry: onOpenEntry,
           onRead: onRead,
@@ -881,6 +886,8 @@ class _HubExpandPage extends ConsumerStatefulWidget {
     required this.rightCover,
     this.rightRect,
     required this.mangaThumbnails,
+    required this.newChapters,
+    required this.mangaIdByTitle,
     required this.animation,
     required this.onOpenEntry,
     required this.onRead,
@@ -895,6 +902,8 @@ class _HubExpandPage extends ConsumerStatefulWidget {
   final ImageProvider? rightCover;
   final Rect? rightRect;
   final Map<int, String?> mangaThumbnails;
+  final Map<int, int> newChapters;
+  final Map<String, int> mangaIdByTitle;
   final Animation<double> animation;
   final Future<void> Function(LibraryHubEntry) onOpenEntry;
   final Future<void> Function() onRead;
@@ -957,21 +966,20 @@ class _HubExpandPageState extends ConsumerState<_HubExpandPage> {
     final bookPath = entry.book?.coverPath?.trim();
     if (bookPath != null && bookPath.isNotEmpty) {
       if (hubCoverIsLocalFile(bookPath)) {
-        if (hubLocalCoverExists(bookPath)) {
-          return ResizeImage(
-            FileImage(File(hubLocalCoverPath(bookPath))),
-            width: 600,
-          );
-        }
-      } else {
-        return coverProvider(bookPath);
+        return ResizeImage(
+          FileImage(File(hubLocalCoverPath(bookPath))),
+          width: kMangaCoverDecodeWidth,
+        );
       }
+      return coverProvider(bookPath);
     }
     final url = hubCoverUrl(entry);
     if (url == null || url.isEmpty) return null;
     if (hubCoverIsLocalFile(url)) {
-      if (!hubLocalCoverExists(url)) return null;
-      return ResizeImage(FileImage(File(hubLocalCoverPath(url))), width: 600);
+      return ResizeImage(
+        FileImage(File(hubLocalCoverPath(url))),
+        width: kMangaCoverDecodeWidth,
+      );
     }
     return coverProvider(url);
   }
@@ -1195,10 +1203,13 @@ class _HubExpandPageState extends ConsumerState<_HubExpandPage> {
                                   final e = entries[i];
                                   final image = _entryCover(e);
                                   final url = hubCoverUrl(e);
-                                  final mangaId = _hubMangaId(e, library);
+                                  final mangaId = _hubMangaId(
+                                    e,
+                                    widget.mangaIdByTitle,
+                                  );
                                   final newChapterCount = mangaId == null
                                       ? 0
-                                      : (library.newChapters[mangaId] ?? 0);
+                                      : (widget.newChapters[mangaId] ?? 0);
                                   return StaggeredFadeScale(
                                     scope: 'hub-view-more',
                                     index: i,

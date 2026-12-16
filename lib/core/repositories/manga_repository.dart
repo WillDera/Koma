@@ -205,6 +205,38 @@ class MangaRepository {
     return result;
   }
 
+  /// Read progress (0..1) per manga id. Same two-scan approach as
+  /// [getInProgressManga]: read chapters only, plus a property-only scan of
+  /// every chapter's mangaId for the totals. Mangas with no read chapters are
+  /// omitted; callers default them to 0.
+  Future<Map<int, double>> getReadProgressByManga() async {
+    final readChapters = await _isar.mangaChapters
+        .filter()
+        .isReadEqualTo(true)
+        .or()
+        .readAtIsNotNull()
+        .findAll();
+    if (readChapters.isEmpty) return const {};
+    final readCounts = <int, int>{};
+    for (final c in readChapters) {
+      readCounts[c.mangaId] = (readCounts[c.mangaId] ?? 0) + 1;
+    }
+    final allMangaIds = await _isar.mangaChapters
+        .where()
+        .mangaIdProperty()
+        .findAll();
+    final totalCounts = <int, int>{};
+    for (final mangaId in allMangaIds) {
+      totalCounts[mangaId] = (totalCounts[mangaId] ?? 0) + 1;
+    }
+    return {
+      for (final entry in readCounts.entries)
+        entry.key: totalCounts[entry.key] == null || totalCounts[entry.key] == 0
+            ? 0.0
+            : (entry.value / totalCounts[entry.key]!).clamp(0.0, 1.0),
+    };
+  }
+
   // ── Manga: Stream API ──────────────────────────────────────────────
 
   Stream<List<Manga>> watchLibrary({bool fireImmediately = true}) {

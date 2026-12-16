@@ -120,10 +120,6 @@ class StaggeredFadeScale extends StatelessWidget {
   /// do not start another ticker.
   static final Set<String> _played = {};
 
-  /// Drop the played keys. Called when a new route is pushed so the set does
-  /// not grow for the whole app session.
-  static void reset() => _played.clear();
-
   static String memoryKey(BuildContext context, int index, String? scope) {
     if (scope != null && scope.isNotEmpty) return '$scope#$index';
     final route = ModalRoute.of(context)?.settings.name ?? '';

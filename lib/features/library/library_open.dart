@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/manga.dart';
-import '../../core/providers.dart';
 import '../../router/book_navigation.dart';
 import '../../router/router.dart';
 
@@ -13,9 +12,9 @@ void openLibraryBook(WidgetRef ref, BuildContext context, int bookId) {
   openBookDetail(context, bookId, ref: ref);
 }
 
-/// Open a manga detail page from any library surface.
+/// Open a manga detail page from any library surface. Viewing details does
+/// not pin the title; the reader screens do that when reading starts.
 void openLibraryManga(WidgetRef ref, BuildContext context, Manga manga) {
-  ref.read(libraryProvider.notifier).noteOpened('m:${manga.id}');
   context.pushNamed(
     Routes.mangaDetail,
     extra:

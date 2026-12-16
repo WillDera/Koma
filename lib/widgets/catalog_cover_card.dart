@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/utils/cached_network.dart';
+import '../core/utils/image_cache.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens/app_motion.dart';
 import '../theme/tokens/app_spacing.dart';
-import 'animated_press.dart';
 import 'library_book_card.dart';
 import 'new_chapter_badge.dart';
 import 'progress_ring.dart';
@@ -86,13 +86,27 @@ class CatalogCoverCard extends StatelessWidget {
     }
   }
 
+  /// Tap target without the press-scale animation: moved cells inside a
+  /// scrolling rail should not run an extra ticker per card.
+  Widget _tappable({required Widget child}) {
+    return GestureDetector(
+      onTap: _busy ? null : onTap,
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: child,
+    );
+  }
+
   Widget _coverImage(BuildContext context, KomaColors c) {
     if (imageProvider != null) {
-      // Call sites often pass a bare FileImage; decode near display size so
-      // rail/grid cells don't pin full-res bitmaps during scroll.
-      final dpr = MediaQuery.devicePixelRatioOf(context);
+      // One decode width for every cover surface, so rail, grid, hub and
+      // detail share a single ImageCache entry. Skip a second ResizeImage
+      // when the provider already carries that width.
+      final provider = imageProvider is ResizeImage
+          ? imageProvider!
+          : ResizeImage(imageProvider!, width: kMangaCoverDecodeWidth);
       return Image(
-        image: ResizeImage(imageProvider!, width: (240 * dpr).round()),
+        image: provider,
         width: double.infinity,
         fit: BoxFit.cover,
         filterQuality: FilterQuality.low,
@@ -232,10 +246,7 @@ class CatalogCoverCard extends StatelessWidget {
     final metaPills = _coverMetaPills();
     final heart = _inLibraryHeart(c);
     return RepaintBoundary(
-      child: AnimatedPress(
-        onTap: _busy ? null : onTap,
-        onLongPress: onLongPress,
-        scaleDown: 0.97,
+      child: _tappable(
         child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -318,10 +329,7 @@ class CatalogCoverCard extends StatelessWidget {
     final chip = _badgeChip(fontSize: 9);
     final metaPills = _coverMetaPills(fontSize: 9);
     final heart = _inLibraryHeart(c);
-    return AnimatedPress(
-      onTap: _busy ? null : onTap,
-      onLongPress: onLongPress,
-      scaleDown: 0.97,
+    return _tappable(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -397,10 +405,7 @@ class CatalogCoverCard extends StatelessWidget {
     final chip = _badgeChip();
     final metaPills = _coverMetaPills();
     final heart = _inLibraryHeart(c);
-    return AnimatedPress(
-      onTap: _busy ? null : onTap,
-      onLongPress: onLongPress,
-      scaleDown: 0.97,
+    return _tappable(
       child: ClipRRect(
         borderRadius: AppSpacing.brMd,
         child: Stack(
@@ -491,10 +496,7 @@ class CatalogCoverCard extends StatelessWidget {
     final sizeChip = _secondaryChip(fontSize: 9);
     final heart = _inLibraryHeart(c);
     final listSub = _listSubtitle;
-    return AnimatedPress(
-      onTap: _busy ? null : onTap,
-      onLongPress: onLongPress,
-      scaleDown: 0.99,
+    return _tappable(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(

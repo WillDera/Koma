@@ -276,10 +276,17 @@ class MangaDetailNotifier extends Notifier<MangaDetailState> {
     Map<String, dynamic>? manga,
   }) async {
     prepareFor(sourceId: sourceId, url: url);
-    final prefs = await SharedPreferences.getInstance();
     if (!isBoundTo(sourceId: sourceId, url: url)) return;
-    final sortIdx = prefs.getInt(_keySortMode) ?? SortMode.chapterAsc.index;
-    state = state.copyWith(sortMode: SortMode.values[sortIdx]);
+    await restoreChapterPrefs();
+  }
+
+  /// Load the saved chapter sort order and filter modes.
+  Future<void> restoreChapterPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final sortIdx = prefs.getInt(_keySortMode);
+    if (sortIdx != null && sortIdx >= 0 && sortIdx < SortMode.values.length) {
+      state = state.copyWith(sortMode: SortMode.values[sortIdx]);
+    }
     final filterRaw = prefs.getString(_keyFilterModes);
     if (filterRaw != null) {
       try {
@@ -290,7 +297,11 @@ class MangaDetailNotifier extends Notifier<MangaDetailState> {
             (v) => v.name == e.key,
             orElse: () => ChapterFilter.values.first,
           );
-          modes[key] = FilterMode.values[e.value as int? ?? 0];
+          final raw = e.value as int? ?? 0;
+          final mode = raw >= 0 && raw < FilterMode.values.length
+              ? FilterMode.values[raw]
+              : FilterMode.ignore;
+          modes[key] = mode;
         }
         state = state.copyWith(filterModes: modes);
       } catch (_) {}

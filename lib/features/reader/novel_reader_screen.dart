@@ -103,6 +103,10 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   @override
   void initState() {
     super.initState();
+    final openedMangaId = widget.mangaId;
+    if (openedMangaId != null) {
+      ref.read(libraryProvider.notifier).noteOpened('m:$openedMangaId');
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _flashCtrl = AnimationController(
       vsync: this,

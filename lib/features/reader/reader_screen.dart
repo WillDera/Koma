@@ -173,6 +173,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   void initState() {
     super.initState();
+    ref.read(libraryProvider.notifier).noteOpened('b:${widget.bookId}');
     _toolbarCtrl = AnimationController(vsync: this, duration: AppMotion.sheet);
     _focusCtrl = AnimationController(
       vsync: this,

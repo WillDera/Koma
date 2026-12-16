@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/tokens/app_spacing.dart';
-import 'animated_press.dart';
 import 'library_book_card.dart';
 
 /// Cover descriptors for the group collage (resolved by the caller).
@@ -93,10 +92,10 @@ class LibraryGroupStackCard extends StatelessWidget {
     String? frontBadge,
   ) {
     if (_isList) {
-      return AnimatedPress(
+      return GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
-        scaleDown: 0.99,
+        behavior: HitTestBehavior.opaque,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
@@ -186,10 +185,10 @@ class LibraryGroupStackCard extends StatelessWidget {
       sourceBadge: _showSource ? frontBadge : null,
     );
 
-    return AnimatedPress(
+    return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      scaleDown: 0.97,
+      behavior: HitTestBehavior.opaque,
       child: _overlayTitle
           ? Stack(
               fit: StackFit.expand,

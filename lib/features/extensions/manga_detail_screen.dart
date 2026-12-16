@@ -10,7 +10,6 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/services/app_storage.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/models/manga.dart';
 import '../../core/models/manga_chapter.dart';
@@ -156,8 +155,6 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
   /// True while the reader for this title is open. Used to merge the saved
   /// chapter flags exactly once when the reader closes.
   bool _readerOpen = false;
-
-  static const _keySortMode = 'manga_chapter_sort_mode';
 
   bool get _isCurrentBinding => ref
       .read(mangaDetailProvider.notifier)
@@ -496,6 +493,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
               'scroll_position': c.scrollPosition,
               'is_downloaded': c.isDownloaded,
               'is_opened': c.isOpened,
+              'is_bookmarked': c.isBookmarked,
               'date_fetch': c.dateFetch,
               'read_at': c.readAt?.toIso8601String(),
             },
@@ -777,13 +775,7 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
   }
 
   Future<void> _loadSortMode() async {
-    final prefs = await SharedPreferences.getInstance();
-    final index = prefs.getInt(_keySortMode);
-    if (index != null && index < SortMode.values.length) {
-      ref
-          .read(mangaDetailProvider.notifier)
-          .setSortMode(SortMode.values[index]);
-    }
+    await ref.read(mangaDetailProvider.notifier).restoreChapterPrefs();
   }
 
   Future<void> _cacheThumbnail(
@@ -2839,27 +2831,23 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
     final isRead = local?['is_read'] as bool? ?? false;
     // Presence in the DB ≠ downloaded; use the persisted download flag.
     final isDownloaded = local?['is_downloaded'] as bool? ?? false;
-
-    final downloadedMatch =
-        modes[ChapterFilter.downloaded] == FilterMode.ignore ||
-        (modes[ChapterFilter.downloaded] == FilterMode.include) == isDownloaded;
-    if (!downloadedMatch) return false;
-
-    final readMatch =
-        modes[ChapterFilter.read] == FilterMode.ignore ||
-        (modes[ChapterFilter.read] == FilterMode.include) == isRead;
-    if (!readMatch) return false;
-
-    final unreadMatch =
-        modes[ChapterFilter.unread] == FilterMode.ignore ||
-        (modes[ChapterFilter.unread] == FilterMode.include) == !isRead;
-    if (!unreadMatch) return false;
-
     final isBookmarked = local?['is_bookmarked'] as bool? ?? false;
-    final bookmarkedMatch =
-        modes[ChapterFilter.bookmarked] == FilterMode.ignore ||
-        (modes[ChapterFilter.bookmarked] == FilterMode.include) == isBookmarked;
-    if (!bookmarkedMatch) return false;
+
+    // A filter that was never set is not in the map; it must act as ignore,
+    // not as exclude.
+    bool allows(ChapterFilter filter, bool applies) {
+      final mode = modes[filter] ?? FilterMode.ignore;
+      return switch (mode) {
+        FilterMode.ignore => true,
+        FilterMode.include => applies,
+        FilterMode.exclude => !applies,
+      };
+    }
+
+    if (!allows(ChapterFilter.downloaded, isDownloaded)) return false;
+    if (!allows(ChapterFilter.read, isRead)) return false;
+    if (!allows(ChapterFilter.unread, !isRead)) return false;
+    if (!allows(ChapterFilter.bookmarked, isBookmarked)) return false;
 
     return true;
   }

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../core/providers.dart';
 import 'router.dart';
 
 export 'book_navigation_policy.dart';
@@ -10,10 +9,9 @@ export 'book_navigation_policy.dart';
 /// Opens the book detail page from any surface: library, history, search,
 /// recommendations, the continue widget.
 ///
-/// Pass [ref] so the title is remembered as recently opened. Callers without
-/// a provider scope (background services) can omit it.
+/// Viewing details does not count as reading, so this does not pin the title
+/// in the recently-read list. The reader screens pin it when reading starts.
 void openBookDetail(BuildContext context, int bookId, {WidgetRef? ref}) {
-  ref?.read(libraryProvider.notifier).noteOpened('b:$bookId');
   context.pushNamed(
     Routes.bookDetail,
     pathParameters: {'id': '$bookId'},

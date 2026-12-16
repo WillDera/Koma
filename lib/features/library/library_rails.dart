@@ -27,6 +27,7 @@ class LibraryRailsSection extends ConsumerWidget {
     required this.books,
     required this.novels,
     required this.mangas,
+    required this.shelfMangas,
     required this.groups,
     required this.mangaThumbnails,
     required this.bookCover,
@@ -42,6 +43,7 @@ class LibraryRailsSection extends ConsumerWidget {
   final List<Book> books;
   final List<Manga> novels;
   final List<Manga> mangas;
+  final List<Manga> shelfMangas;
   final List<LibraryGroupInfo> groups;
   final Map<int, String?> mangaThumbnails;
   final ImageProvider? Function(Book) bookCover;
@@ -54,7 +56,6 @@ class LibraryRailsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final enrichment = ref.watch(metadataEnrichmentProvider);
     final continueAsync = ref.watch(libraryHubContinueProvider);
     final rankedAsync = ref.watch(libraryHubRankedProvider);
     final exploreAsync = ref.watch(libraryHubExploreProvider);
@@ -64,16 +65,20 @@ class LibraryRailsSection extends ConsumerWidget {
     final children = <Widget>[];
     final salt = hubCoverSalt();
 
-    // Shelf always from the same lists the rails use — never wait on the
-    // recommendation engine for covers / View more to work.
+    // Shelf always from the filtered and sorted lists the rails use — never
+    // wait on the recommendation engine for covers / View more to work.
     final shelfEntries = hubShelfFromLibrary(
-      books: provider.books,
-      mangas: provider.mangas,
+      books: books,
+      mangas: shelfMangas,
     );
+    final mangaIdByTitle = <String, int>{
+      for (final m in [...provider.mangas, ...provider.allMangas])
+        m.name.trim().toLowerCase(): m.id,
+    };
     final continueEntries = () {
       final fromAsync = continueAsync.asData?.value;
       if (fromAsync != null && fromAsync.isNotEmpty) return fromAsync;
-      final fromBooks = hubContinueFromBooks(provider.books);
+      final fromBooks = hubContinueFromBooks(books);
       if (fromBooks.isNotEmpty) return fromBooks;
       // Soft fallback: recent shelf so Continue isn't dead with a full library.
       return shelfEntries.take(8).toList(growable: false);
@@ -115,6 +120,8 @@ class LibraryRailsSection extends ConsumerWidget {
         LibraryHubRing(
           snapshot: snapshot,
           mangaThumbnails: mangaThumbnails,
+          newChapters: provider.newChapters,
+          mangaIdByTitle: mangaIdByTitle,
           minimalChrome: provider.minimalCards,
           loading:
               (continueAsync.isLoading && continueAsync.asData == null) ||
@@ -125,32 +132,42 @@ class LibraryRailsSection extends ConsumerWidget {
 
     if (books.isNotEmpty) {
       final preview = books.take(12).toList();
+      // Watch enrichment only for the Books rail so progress ticks do not
+      // rebuild the hub or the other rails.
       children.add(
-        MediaRail(
-          title: 'Books',
-          subtitle: '${books.length} titles',
-          onViewAll: () => onViewAll(LibrarySection.books),
-          itemCount: preview.length,
-          itemBuilder: (context, i) {
-            final item = preview[i];
-            final ext = item.fileExtension.trim();
-            final variant = CatalogCardLayout.gridVariant(provider.cardVariant);
-            return MediaRailCover(
-              child: StaggeredFadeScale(
-                scope: 'library-books',
-                index: i,
-                child: CatalogCoverCard(
-                  minimalChrome: provider.minimalCards,
-                  title: item.title,
-                  subtitle: item.author,
-                  imageProvider: bookCover(item),
-                  formatBadge: ext.isNotEmpty ? ext.toUpperCase() : null,
-                  variant: variant,
-                  enriching:
-                      enrichment.running && enrichment.activeBookId == item.id,
-                  onTap: () => onOpenBook(context, item.id),
-                ),
-              ),
+        Consumer(
+          builder: (context, ref, _) {
+            final enrichment = ref.watch(metadataEnrichmentProvider);
+            return MediaRail(
+              title: 'Books',
+              subtitle: '${books.length} titles',
+              onViewAll: () => onViewAll(LibrarySection.books),
+              itemCount: preview.length,
+              itemBuilder: (context, i) {
+                final item = preview[i];
+                final ext = item.fileExtension.trim();
+                final variant = CatalogCardLayout.gridVariant(
+                  provider.cardVariant,
+                );
+                return MediaRailCover(
+                  child: StaggeredFadeScale(
+                    scope: 'library-books',
+                    index: i,
+                    child: CatalogCoverCard(
+                      minimalChrome: provider.minimalCards,
+                      title: item.title,
+                      subtitle: item.author,
+                      imageProvider: bookCover(item),
+                      formatBadge: ext.isNotEmpty ? ext.toUpperCase() : null,
+                      variant: variant,
+                      enriching:
+                          enrichment.running &&
+                          enrichment.activeBookId == item.id,
+                      onTap: () => onOpenBook(context, item.id),
+                    ),
+                  ),
+                );
+              },
             );
           },
         ),

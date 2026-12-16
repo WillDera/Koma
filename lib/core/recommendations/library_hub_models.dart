@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:recommendation_engine/recommendation_engine.dart';
@@ -142,10 +141,3 @@ String hubLocalCoverPath(String url) {
   return t;
 }
 
-bool hubLocalCoverExists(String url) {
-  try {
-    return File(hubLocalCoverPath(url)).existsSync();
-  } catch (_) {
-    return false;
-  }
-}

@@ -68,12 +68,14 @@ ImageProvider? mangaCoverProvider(
   String? localThumbPath,
   Map<String, String>? headers,
 }) {
+  // No existsSync here: the sync stat ran on every card build. A missing
+  // file is reported to the Image error builder instead.
   final custom = manga.customCoverPath?.trim();
-  if (custom != null && custom.isNotEmpty && File(custom).existsSync()) {
+  if (custom != null && custom.isNotEmpty) {
     return ResizeImage(FileImage(File(custom)), width: kMangaCoverDecodeWidth);
   }
   final thumb = localThumbPath?.trim();
-  if (thumb != null && thumb.isNotEmpty && File(thumb).existsSync()) {
+  if (thumb != null && thumb.isNotEmpty) {
     return ResizeImage(FileImage(File(thumb)), width: kMangaCoverDecodeWidth);
   }
   final url = manga.imageUrl?.trim();

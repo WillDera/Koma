@@ -27,6 +27,12 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
   int _pageCount = 0;
 
   @override
+  void initState() {
+    super.initState();
+    ref.read(libraryProvider.notifier).noteOpened('b:${widget.bookId}');
+  }
+
+  @override
   void dispose() {
     _saveDebounce?.cancel();
     super.dispose();

@@ -8,19 +8,11 @@ import 'core/services/session_memory.dart';
 import 'router/router.dart';
 import 'theme/theme_provider.dart';
 import 'widgets/app_lock_overlay.dart';
-import 'widgets/screen_chrome.dart';
 
-/// Route observer for cache/refresh hooks. Also drops the staggered entrance
-/// memory on each push so that set cannot grow for the whole app session.
-class _AppRouteObserver extends RouteObserver<ModalRoute<void>> {
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    super.didPush(route, previousRoute);
-    StaggeredFadeScale.reset();
-  }
-}
-
-final RouteObserver<ModalRoute<void>> routeObserver = _AppRouteObserver();
+/// Route observer for cache/refresh hooks. Staggered entrance memory stays
+/// across pushes so returning to a screen does not replay every cell fade.
+final RouteObserver<ModalRoute<void>> routeObserver =
+    RouteObserver<ModalRoute<void>>();
 
 class KomaApp extends ConsumerStatefulWidget {
   const KomaApp({super.key});

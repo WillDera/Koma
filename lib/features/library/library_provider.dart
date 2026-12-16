@@ -82,6 +82,7 @@ class LibraryState {
     this.extensionNames = const {},
     this.extensionItemTypes = const {},
     this.newChapters = const {},
+    this.mangaProgress = const {},
     this.displayMode = LibraryDisplayMode.rich,
     this.typePriority = LibraryTypePriority.none,
     this.simpleMruKeys = const [],
@@ -113,6 +114,10 @@ class LibraryState {
 
   /// mangaId → count of unopened (new) chapters. Populated by loadBooks.
   final Map<int, int> newChapters;
+
+  /// mangaId → read progress (0..1). Populated by loadBooks for the Progress
+  /// sort order.
+  final Map<int, double> mangaProgress;
 
   /// Rich rails vs simple single-list library shell.
   final LibraryDisplayMode displayMode;
@@ -169,6 +174,7 @@ class LibraryState {
     Map<String, String>? extensionNames,
     Map<String, String>? extensionItemTypes,
     Map<int, int>? newChapters,
+    Map<int, double>? mangaProgress,
     LibraryDisplayMode? displayMode,
     LibraryTypePriority? typePriority,
     List<String>? simpleMruKeys,
@@ -191,6 +197,7 @@ class LibraryState {
       extensionNames: extensionNames ?? this.extensionNames,
       extensionItemTypes: extensionItemTypes ?? this.extensionItemTypes,
       newChapters: newChapters ?? this.newChapters,
+      mangaProgress: mangaProgress ?? this.mangaProgress,
       displayMode: displayMode ?? this.displayMode,
       typePriority: typePriority ?? this.typePriority,
       simpleMruKeys: simpleMruKeys ?? this.simpleMruKeys,
@@ -361,6 +368,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         await repos.manga.backfillRecentNewChapters();
       }
       final newChapters = await repos.manga.countNewChaptersByManga();
+      final mangaProgress = await repos.manga.getReadProgressByManga();
       final hiddenBooks = await HiddenTitlesPrefs.hiddenBookIds();
       final visibleMangas = [
         for (final m in mangas)
@@ -395,6 +403,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         extensionNames: extNames,
         extensionItemTypes: extTypes,
         newChapters: newChapters,
+        mangaProgress: mangaProgress,
         loading: false,
       );
     } catch (e) {
