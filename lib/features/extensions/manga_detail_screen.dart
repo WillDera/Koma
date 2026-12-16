@@ -2546,17 +2546,6 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
   Future<void> _onOverflowSelected(String value) async {
     final detail = ref.read(mangaDetailProvider);
     switch (value) {
-      case 'select':
-        setState(() {
-          _chapterSelectMode = !_chapterSelectMode;
-          if (!_chapterSelectMode) _selectedChapterUrls.clear();
-        });
-      case 'filter':
-        _showFilterSheet();
-      case 'sort':
-        _showSortSheet();
-      case 'download':
-        if (!detail.offlineMode) await _showDownloadDialog();
       case 'delete_downloads':
         await _confirmDeleteAllDownloads();
       case 'export_cbz':
@@ -3091,28 +3080,6 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                       color: c.surface,
                       onSelected: _onOverflowSelected,
                       itemBuilder: (ctx) => [
-                        PopupMenuItem(
-                          value: 'select',
-                          child: Text(
-                            _chapterSelectMode
-                                ? 'Cancel selection'
-                                : 'Select chapters',
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'filter',
-                          child: Text('Filter chapters'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'sort',
-                          child: Text('Sort chapters'),
-                        ),
-                        if (!detail.offlineMode &&
-                            !LocalCbzSource.isLocal(widget.sourceId))
-                          const PopupMenuItem(
-                            value: 'download',
-                            child: Text('Download chapters'),
-                          ),
                         if (_downloadedChapterUrls().isNotEmpty &&
                             !LocalCbzSource.isLocal(widget.sourceId))
                           const PopupMenuItem(
@@ -3146,12 +3113,12 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                             !LocalCbzSource.isLocal(widget.sourceId))
                           const PopupMenuItem(
                             value: 'find_better_source',
-                            child: Text('Find better source…'),
+                            child: Text('Find better source'),
                           ),
                         if (_inLibrary && _mangaId != null)
                           const PopupMenuItem(
                             value: 'merge',
-                            child: Text('Merge duplicate…'),
+                            child: Text('Merge duplicates'),
                           ),
                         if (_inLibrary && _mangaId != null)
                           PopupMenuItem(
@@ -3489,6 +3456,15 @@ class _MangaDetailScreenState extends ConsumerState<MangaDetailScreen>
                           ),
                         ],
                         const Spacer(),
+                        IconButton(
+                          icon: Icon(
+                            Icons.tune_rounded,
+                            size: 20,
+                            color: c.textSecondary,
+                          ),
+                          tooltip: 'Filter chapters',
+                          onPressed: _showFilterSheet,
+                        ),
                         IconButton(
                           icon: Icon(
                             switch (detail.sortMode) {

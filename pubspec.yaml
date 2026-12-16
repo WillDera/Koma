@@ -1,7 +1,7 @@
 name: koma
 description: "A hybrid reader + knowledge snippet manager."
 publish_to: 'none'
-version: 2.74.2+436
+version: 2.74.3+437
 
 environment:
   sdk: ^3.12.2
