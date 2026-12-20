@@ -17,12 +17,17 @@ class ReaderPageImage extends StatelessWidget {
   final bool cropBorders;
   final VoidCallback? onRetry;
 
+  /// Called once the webtoon strip's image is decoded, so the reader can
+  /// re-anchor a pending resume position.
+  final VoidCallback? onImageLoaded;
+
   const ReaderPageImage({
     super.key,
     required this.page,
     this.webtoon = false,
     this.cropBorders = false,
     this.onRetry,
+    this.onImageLoaded,
   });
 
   Widget _loadingMeter(ImageChunkEvent? progress) {
@@ -52,6 +57,7 @@ class ReaderPageImage extends StatelessWidget {
         return WebtoonStripFrame(
           provider: ResizeImage(FileImage(File(localPath)), width: decodeWidth),
           onRetry: onRetry,
+          onImageLoaded: onImageLoaded,
         );
       }
       final network = page.networkImageProvider();
@@ -59,6 +65,7 @@ class ReaderPageImage extends StatelessWidget {
       return WebtoonStripFrame(
         provider: ResizeImage(network, width: decodeWidth),
         onRetry: onRetry,
+        onImageLoaded: onImageLoaded,
       );
     }
 
@@ -140,7 +147,15 @@ class WebtoonStripFrame extends StatefulWidget {
   final ImageProvider provider;
   final VoidCallback? onRetry;
 
-  const WebtoonStripFrame({super.key, required this.provider, this.onRetry});
+  /// Called once when the image's real size is known.
+  final VoidCallback? onImageLoaded;
+
+  const WebtoonStripFrame({
+    super.key,
+    required this.provider,
+    this.onRetry,
+    this.onImageLoaded,
+  });
 
   @override
   State<WebtoonStripFrame> createState() => WebtoonStripFrameState();
@@ -158,6 +173,9 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
   /// Reload button instead of an endless placeholder.
   bool _failed = false;
 
+  /// Guards [WebtoonStripFrame.onImageLoaded] so it fires once per image.
+  bool _reportedLoaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -172,6 +190,7 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
       _aspect = null;
       _progress = null;
       _failed = false;
+      _reportedLoaded = false;
       _resolve();
     }
   }
@@ -185,6 +204,10 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
         if (height <= 0) return;
         final aspect = info.image.width / height;
         if (_aspect != aspect) setState(() => _aspect = aspect);
+        if (!_reportedLoaded) {
+          _reportedLoaded = true;
+          widget.onImageLoaded?.call();
+        }
       },
       onChunk: (event) {
         if (!mounted) return;

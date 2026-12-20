@@ -36,6 +36,7 @@ import '../../core/services/trackers/track_chapter_use_case.dart';
 import '../../core/services/trackers/track_sync_feedback.dart';
 import '../../eval/dispatch_service.dart';
 import '../../eval/models/m_chapter.dart';
+import '../../eval/models/m_pages.dart';
 import '../../eval/models/m_source.dart';
 import '../../features/snippets/bookmarks_provider.dart';
 import '../../router/router.dart';
@@ -130,6 +131,13 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// Coalesced height-delta of items above the viewport, applied next frame.
   double _pendingHeightDelta = 0;
   bool _heightDeltaScheduled = false;
+
+  /// Flat index a resume must land on in continuous mode, or null when no
+  /// resume is pending. Mirrors mangayomi's
+  /// `_initialContinuousJumpPending`: while set, scroll reports from the
+  /// first layout must not move the current page or save page 0 over the
+  /// saved position.
+  int? _restoreIndex;
 
   /// Drives pixel-offset compensation when strips above resize.
   final ScrollOffsetController _scrollOffsetCtrl = ScrollOffsetController();
@@ -482,17 +490,18 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     }
 
     if (!_isLive(session)) return const [];
-    final pagesWrapped = await _dispatch.getPageList(
-      source,
-      MChapter(
-        url: chapter.url,
-        name: chapter.name,
-        memo: enrichChapterMemo(
-          chapterMemo: chapter.memo,
-          mangaUrl: widget.mangaUrl,
-          chapterUrl: chapter.url,
-        ),
+    final chapterArg = MChapter(
+      url: chapter.url,
+      name: chapter.name,
+      memo: enrichChapterMemo(
+        chapterMemo: chapter.memo,
+        mangaUrl: widget.mangaUrl,
+        chapterUrl: chapter.url,
       ),
+    );
+    final pagesWrapped = await _getPagesWithExtensionRetry(
+      source,
+      chapterArg,
     );
     if (!_isLive(session)) return const [];
     final flat = [
@@ -512,6 +521,30 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         pageIndex: e.key,
       );
     }).toList();
+  }
+
+  /// Fetch the page list. When Dalvik reports that the source is not loaded
+  /// (its in-memory extension cache was lost or loading failed while offline),
+  /// load the installed APK again and retry once. Without this the reader
+  /// stays on the error screen until the app is restarted.
+  Future<List<MPages>> _getPagesWithExtensionRetry(
+    MSource source,
+    MChapter chapter,
+  ) async {
+    try {
+      return await _dispatch.getPageList(source, chapter);
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (!msg.contains('not loaded') && !msg.contains('loadextension')) {
+        rethrow;
+      }
+      final loaded = await _extensionManager?.ensureDalvikSourceLoaded(
+            widget.sourceId,
+          ) ??
+          false;
+      if (!loaded) rethrow;
+      return _dispatch.getPageList(source, chapter);
+    }
   }
 
   Future<List<String>> _listLocalJsPages({
@@ -543,6 +576,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     // Fresh page list — pending height corrections are invalid.
     _pendingHeightDelta = 0;
     _heightDeltaScheduled = false;
+    _restoreIndex = null;
     try {
       final currentCh = _getCurrentChapter();
       if (currentCh == null) {
@@ -763,6 +797,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       if (!_itemScrollCtrl.isAttached) return;
       final next = (_currentPageNotifier.value + 1).clamp(0, _pages.length - 1);
       if (next == _currentPageNotifier.value) return;
+      _restoreIndex = null;
       _itemScrollCtrl.scrollTo(
         index: next,
         duration: Duration(milliseconds: (ms * 0.85).round()),
@@ -795,7 +830,17 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         break;
       }
     }
-    _jumpToFlatIndex(targetIdx, animate: false);
+    _restoreToFlatIndex(targetIdx);
+  }
+
+  /// Restores the opening position (saved page or bookmark). In continuous
+  /// mode the list also opens at [flatIndex] and holds it until the user
+  /// scrolls or the target strip decodes (see [_onWebtoonScroll]).
+  void _restoreToFlatIndex(int flatIndex) {
+    if (_isContinuousMode && _pages.isNotEmpty) {
+      _restoreIndex = flatIndex.clamp(0, _pages.length - 1);
+    }
+    _jumpToFlatIndex(flatIndex, animate: false);
   }
 
   /// Jumps the active reader (paged or continuous) to [flatIndex].
@@ -958,6 +1003,13 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return;
 
+    // Hold the restored position until the user takes over. First-layout
+    // reports start at index 0 and strips above the target change height as
+    // they decode, so tracking them here would save page 0 over the saved
+    // page. [_onUserScroll] clears this; [_onContinuousPageImageLoaded]
+    // re-anchors the list while it is set.
+    if (_restoreIndex != null) return;
+
     final top = _topmostVisible(positions);
 
     final flatIndex = top.index;
@@ -1001,6 +1053,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
       HapticFeedback.selectionClick();
     }
     _currentPageNotifier.value = flatIndex;
+    _restoreIndex = null;
 
     final page = _pages[flatIndex];
 
@@ -1026,8 +1079,30 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     _updateBookmarkState();
   }
 
+  /// The user dragged the list: the restored position is done, so track the
+  /// visible page from here on.
+  void _onUserScroll() {
+    if (_restoreIndex != null) _restoreIndex = null;
+  }
+
+  /// Re-anchors a pending resume when a strip's image decodes. Strips above
+  /// the target were measured from placeholder height, so the list offset
+  /// can drift while they resolve. Mangayomi re-jumps to the saved page on
+  /// each page load until the user scrolls.
+  void _onContinuousPageImageLoaded(int flatIndex) {
+    final target = _restoreIndex;
+    if (target == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _restoreIndex != target) return;
+      if (!_itemScrollCtrl.isAttached) return;
+      _itemScrollCtrl.jumpTo(index: target);
+    });
+  }
+
   void _goToPage(int flatIndex) {
     if (_pages.isEmpty) return;
+    // An explicit page jump (slider, next/prev chapter) ends a resume hold.
+    _restoreIndex = null;
     if (_settings.hapticFeedback) {
       HapticFeedback.lightImpact();
     }
@@ -1077,7 +1152,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
           p.mangaPage?.index == chapterRelativePage;
     });
     if (target < 0) return false;
-    _jumpToFlatIndex(target, animate: false);
+    _restoreToFlatIndex(target);
     return true;
   }
 
@@ -1583,7 +1658,12 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
           }
           if (oldMode != s.readingMode || oldBook != s.bookMode) {
             _flushPageProgress();
-            _jumpToFlatIndex(livePage, animate: false);
+            if (_isContinuousMode) {
+              _restoreToFlatIndex(livePage);
+            } else {
+              _restoreIndex = null;
+              _jumpToFlatIndex(livePage, animate: false);
+            }
           }
           if (oldMode != s.readingMode) {
             unawaited(_persistSeriesReadingMode(s.readingMode));
@@ -1776,6 +1856,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     onRetryPage: _retryPage,
     pageRetryTokens: Map<int, int>.from(_pageRetryTokens),
     onItemHeightChanged: _onItemHeightChanged,
+    initialScrollIndex: _restoreIndex,
+    onUserScroll: _onUserScroll,
+    onPageImageLoaded: _onContinuousPageImageLoaded,
   );
 
   @override

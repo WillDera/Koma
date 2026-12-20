@@ -39,8 +39,20 @@ class MangaImageViewWebtoon extends StatelessWidget {
         mode == ReadingMode.longStripWithGaps;
     final gap = mode == ReadingMode.longStripWithGaps ? 6.0 : 0.0;
     final onHeight = props.onItemHeightChanged;
+    final initialIndex = props.initialScrollIndex ?? 0;
 
-    return ScrollablePositionedList.builder(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification is ScrollStartNotification &&
+            notification.dragDetails != null) {
+          props.onUserScroll?.call();
+        }
+        return false;
+      },
+      child: ScrollablePositionedList.builder(
+      // Open directly on the saved page, so the first layout never sits at
+      // the top and reports index 0 over the restored position.
+      initialScrollIndex: initialIndex,
       itemScrollController: itemScrollController,
       itemPositionsListener: itemPositionsListener,
       scrollOffsetController: scrollOffsetController,
@@ -84,6 +96,7 @@ class MangaImageViewWebtoon extends StatelessWidget {
               page: page,
               webtoon: isWebtoonLayout,
               onRetry: () => props.onRetryPage(index),
+              onImageLoaded: () => props.onPageImageLoaded?.call(index),
             ),
           ),
         );
@@ -106,6 +119,7 @@ class MangaImageViewWebtoon extends StatelessWidget {
         }
         return image;
       },
+      ),
     );
   }
 }

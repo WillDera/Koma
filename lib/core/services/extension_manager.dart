@@ -136,17 +136,27 @@ class ExtensionManager {
   }
 
   /// Refresh `signingKey` on all repos from sibling `repo.json` (Mihon store meta).
-  Future<void> refreshRepoSigningKeys() async {
+  ///
+  /// Returns false when at least one repo's key could not be fetched (usually
+  /// offline). A failed fetch must not erase a stored key: that would make
+  /// every repo-signed extension look untrusted on the next trust check.
+  Future<bool> refreshRepoSigningKeys() async {
     final repos = await listRepos();
+    var allFetched = true;
     for (final repo in repos) {
       if (repo.isJavascript) continue;
       final key = await _fetchSigningKeyForIndex(repo.url);
+      if (key == null || key.trim().isEmpty) {
+        allFetched = false;
+        continue;
+      }
       if (key == repo.signingKey) continue;
       await _repos.extensions.insertExtensionRepo(
         repo.copyWith(signingKey: () => key),
       );
     }
     await _refreshTrustFingerprints();
+    return allFetched;
   }
 
   Future<void> _refreshTrustFingerprints() async {
@@ -1185,8 +1195,10 @@ class ExtensionManager {
   /// Probe every installed APK: auto-trust if fingerprint ∈ repo keys or
   /// user trust set; otherwise unload + mark inactive (Untrusted).
   Future<int> reconcileTrust() async {
-    await refreshRepoSigningKeys();
-    await _refreshTrustFingerprints();
+    // When a repo key fetch fails (offline start), repo-signed sources cannot
+    // be verified. Do not demote them: an offline launch would otherwise
+    // unload every extension and leave reading broken after reconnecting.
+    final keysFresh = await refreshRepoSigningKeys();
     final installed = await listInstalled();
     final byApk = <String, List<ExtensionSource>>{};
     for (final s in installed) {
@@ -1231,6 +1243,11 @@ class ExtensionManager {
               continue;
             }
           } else {
+            if (!keysFresh) {
+              // Repo keys are missing because the fetch failed, not because
+              // the signature is untrusted. Keep the source as it is.
+              continue;
+            }
             if (src.isActive) {
               try {
                 await _keiyoushi.unloadExtension(src.sourceId);
@@ -1306,6 +1323,40 @@ class ExtensionManager {
       if (ext.id == sourceId) return ext.sourceId;
     }
     return sourceId;
+  }
+
+  /// Make sure a Mihon APK source is loaded in Dalvik before reading.
+  ///
+  /// Dalvik keeps loaded extensions in memory only. If that cache is lost
+  /// (or loading failed while offline), calls fail with "Source not loaded…".
+  /// Load the installed APK again so the next call succeeds.
+  /// Returns false for script sources, missing APKs, or a failed load.
+  Future<bool> ensureDalvikSourceLoaded(String sourceId) async {
+    final installed = await listInstalled();
+    ExtensionSource? ext;
+    for (final s in installed) {
+      if (s.sourceId == sourceId || s.id == sourceId) {
+        ext = s;
+        break;
+      }
+    }
+    if (ext == null || ext.isJs || ext.isDart) return false;
+    if (ext.apkPath.isEmpty || !File(ext.apkPath).existsSync()) return false;
+    try {
+      final desc = await _keiyoushi.loadExtension(
+        apkPath: ext.apkPath,
+        className: ext.className.isEmpty ? null : ext.className,
+        preferredSourceId: ext.id.isNotEmpty ? ext.id : null,
+        baseUrlOverride:
+            (ext.baseUrl != null && ext.baseUrl!.trim().isNotEmpty)
+                ? ext.baseUrl!.trim()
+                : null,
+      );
+      final loadedId = (desc['sourceId'] as String?)?.trim() ?? '';
+      return loadedId.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> reloadAll() {

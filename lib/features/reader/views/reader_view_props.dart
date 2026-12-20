@@ -35,6 +35,20 @@ class ReaderViewProps {
   /// compensate scroll offset when content *above* the viewport resizes.
   final void Function(int index, double heightDelta)? onItemHeightChanged;
 
+  /// Flat index the continuous list should open on when a chapter resumes
+  /// (null starts at the top). Mirrors mangayomi's
+  /// `ImageViewWebtoon.initialScrollIndex`.
+  final int? initialScrollIndex;
+
+  /// Called when the user starts dragging the continuous list, so the reader
+  /// knows the restored position is no longer held.
+  final VoidCallback? onUserScroll;
+
+  /// Called with the flat index of a strip once its image is decoded. The
+  /// reader re-anchors a pending resume there, because strips above the
+  /// target settle from placeholder height and can shift the offsets.
+  final ValueChanged<int>? onPageImageLoaded;
+
   const ReaderViewProps({
     required this.pages,
     required this.settings,
@@ -46,5 +60,8 @@ class ReaderViewProps {
     required this.onRetryPage,
     this.pageRetryTokens = const {},
     this.onItemHeightChanged,
+    this.initialScrollIndex,
+    this.onUserScroll,
+    this.onPageImageLoaded,
   });
 }
