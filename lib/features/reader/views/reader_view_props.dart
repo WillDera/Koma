@@ -30,24 +30,13 @@ class ReaderViewProps {
   /// Bumped per-page when the user taps Reload so image widgets remount.
   final Map<int, int> pageRetryTokens;
 
-  /// Reports a webtoon item's layout height *delta* after it changes (e.g.
-  /// the 16:9 loading placeholder swapping for a full-height strip). Used to
-  /// compensate scroll offset when content *above* the viewport resizes.
-  final void Function(int index, double heightDelta)? onItemHeightChanged;
-
   /// Flat index the continuous list should open on when a chapter resumes
-  /// (null starts at the top). Mirrors mangayomi's
-  /// `ImageViewWebtoon.initialScrollIndex`.
+  /// (null starts at the top).
   final int? initialScrollIndex;
 
   /// Called when the user starts dragging the continuous list, so the reader
   /// knows the restored position is no longer held.
   final VoidCallback? onUserScroll;
-
-  /// Called with the flat index of a strip once its image is decoded. The
-  /// reader re-anchors a pending resume there, because strips above the
-  /// target settle from placeholder height and can shift the offsets.
-  final ValueChanged<int>? onPageImageLoaded;
 
   const ReaderViewProps({
     required this.pages,
@@ -59,9 +48,7 @@ class ReaderViewProps {
     required this.onLongPressAt,
     required this.onRetryPage,
     this.pageRetryTokens = const {},
-    this.onItemHeightChanged,
     this.initialScrollIndex,
     this.onUserScroll,
-    this.onPageImageLoaded,
   });
 }

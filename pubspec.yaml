@@ -1,7 +1,7 @@
 name: koma
 description: "A hybrid reader + knowledge snippet manager."
 publish_to: 'none'
-version: 2.74.6+440
+version: 2.74.7+441
 
 environment:
   sdk: ^3.12.2
@@ -13,7 +13,7 @@ dependencies:
   # widgets). Without it, release icon tree-shaking warns that CupertinoIcons
   # was expected but only MaterialIcons was found.
   cupertino_icons: ^1.0.8
-  scrollable_positioned_list: ^0.3.8
+  positioned_sliver_list: ^0.2.5
   # Data layer (Isar — Drift retired, see PHASE 11).
   isar_community: ^3.3.2
   isar_community_flutter_libs: ^3.3.2

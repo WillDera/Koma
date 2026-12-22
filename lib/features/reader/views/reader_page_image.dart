@@ -17,17 +17,12 @@ class ReaderPageImage extends StatelessWidget {
   final bool cropBorders;
   final VoidCallback? onRetry;
 
-  /// Called once the webtoon strip's image is decoded, so the reader can
-  /// re-anchor a pending resume position.
-  final VoidCallback? onImageLoaded;
-
   const ReaderPageImage({
     super.key,
     required this.page,
     this.webtoon = false,
     this.cropBorders = false,
     this.onRetry,
-    this.onImageLoaded,
   });
 
   Widget _loadingMeter(ImageChunkEvent? progress) {
@@ -57,7 +52,6 @@ class ReaderPageImage extends StatelessWidget {
         return WebtoonStripFrame(
           provider: ResizeImage(FileImage(File(localPath)), width: decodeWidth),
           onRetry: onRetry,
-          onImageLoaded: onImageLoaded,
         );
       }
       final network = page.networkImageProvider();
@@ -65,7 +59,6 @@ class ReaderPageImage extends StatelessWidget {
       return WebtoonStripFrame(
         provider: ResizeImage(network, width: decodeWidth),
         onRetry: onRetry,
-        onImageLoaded: onImageLoaded,
       );
     }
 
@@ -135,26 +128,20 @@ class _ReloadColumn extends StatelessWidget {
 ///
 /// A plain `Image` has no height until its first frame arrives, so a strip
 /// was laid out at a guess height, then grew to thousands of pixels while the
-/// reader was already on it. That resize is what makes a fast scroll skip
-/// pages: everything below the strip is pushed down and the scroll offset no
-/// longer points where it did. Mangayomi avoids this by decoding the image
-/// dimensions before it shows the strip; here the same is done by listening to
-/// the image stream, which normally completes inside the prefetch window
-/// before the strip ever reaches the screen.
+/// reader was already on it, pushing every strip below it down. This frame
+/// reads the image size from the image stream before showing the strip, so
+/// the strip is laid out at its real height. The prefetch window normally
+/// completes the decode before the strip reaches the screen.
 ///
 /// Public so a widget test can pump it with a fake [ImageProvider].
 class WebtoonStripFrame extends StatefulWidget {
   final ImageProvider provider;
   final VoidCallback? onRetry;
 
-  /// Called once when the image's real size is known.
-  final VoidCallback? onImageLoaded;
-
   const WebtoonStripFrame({
     super.key,
     required this.provider,
     this.onRetry,
-    this.onImageLoaded,
   });
 
   @override
@@ -173,9 +160,6 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
   /// Reload button instead of an endless placeholder.
   bool _failed = false;
 
-  /// Guards [WebtoonStripFrame.onImageLoaded] so it fires once per image.
-  bool _reportedLoaded = false;
-
   @override
   void initState() {
     super.initState();
@@ -190,7 +174,6 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
       _aspect = null;
       _progress = null;
       _failed = false;
-      _reportedLoaded = false;
       _resolve();
     }
   }
@@ -204,10 +187,6 @@ class WebtoonStripFrameState extends State<WebtoonStripFrame> {
         if (height <= 0) return;
         final aspect = info.image.width / height;
         if (_aspect != aspect) setState(() => _aspect = aspect);
-        if (!_reportedLoaded) {
-          _reportedLoaded = true;
-          widget.onImageLoaded?.call();
-        }
       },
       onChunk: (event) {
         if (!mounted) return;

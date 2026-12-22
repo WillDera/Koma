@@ -10,7 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../../core/services/app_storage.dart';
-import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:positioned_sliver_list/positioned_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -117,30 +117,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   Timer? _readingTimer;
   int _elapsedReadingSeconds = 0;
 
-  // ── Webtoon scroll anchoring ─────────────────────────────────────
-  // Scroll offset is measured from the top of the list, so any height
-  // change *above* the viewport (placeholder → decoded strip) shifts what
-  // the fixed offset points at. Compensate by moving the offset by the same
-  // delta — never jumpTo a remembered index, which fights an active drag and
-  // pins the user in place. Which items count as "above" comes from the live
-  // layout positions, never from a remembered anchor index: during a fling
-  // the anchor lags a frame or two, and a strip that is really *below* the
-  // viewport would be treated as above and add its full height to the
-  // offset. That is the jump that skips pages in webtoon mode.
-
-  /// Coalesced height-delta of items above the viewport, applied next frame.
-  double _pendingHeightDelta = 0;
-  bool _heightDeltaScheduled = false;
-
   /// Flat index a resume must land on in continuous mode, or null when no
-  /// resume is pending. Mirrors mangayomi's
-  /// `_initialContinuousJumpPending`: while set, scroll reports from the
-  /// first layout must not move the current page or save page 0 over the
-  /// saved position.
+  /// resume is pending. While set, scroll reports from the first layout must
+  /// not move the current page or save page 0 over the saved position.
   int? _restoreIndex;
-
-  /// Drives pixel-offset compensation when strips above resize.
-  final ScrollOffsetController _scrollOffsetCtrl = ScrollOffsetController();
 
   /// The full chapter list for this manga (cached for navigation lookups).
   List<MangaChapter> _chapters = [];
@@ -573,9 +553,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   Future<void> _load() async {
     final session = _loadSession;
-    // Fresh page list — pending height corrections are invalid.
-    _pendingHeightDelta = 0;
-    _heightDeltaScheduled = false;
+    // Fresh page list — a resume hold from the previous list is invalid.
     _restoreIndex = null;
     try {
       final currentCh = _getCurrentChapter();
@@ -835,7 +813,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
 
   /// Restores the opening position (saved page or bookmark). In continuous
   /// mode the list also opens at [flatIndex] and holds it until the user
-  /// scrolls or the target strip decodes (see [_onWebtoonScroll]).
+  /// scrolls (see [_onWebtoonScroll]).
   void _restoreToFlatIndex(int flatIndex) {
     if (_isContinuousMode && _pages.isNotEmpty) {
       _restoreIndex = flatIndex.clamp(0, _pages.length - 1);
@@ -946,54 +924,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     return best < 0 ? positions.first.index : best;
   }
 
-  /// Called from [ReaderViewProps.onItemHeightChanged] when a webtoon
-  /// item's layout height changes by [delta]. Content above the viewport
-  /// growing by N px means the fixed scroll offset now points N px too
-  /// early — add N back so the visible strips stay put under the finger.
-  /// Coalesced into one offset adjustment per frame.
-  void _onItemHeightChanged(int index, double delta) {
-    if (delta == 0) return;
-    // Only a strip above the viewport top can shift what is on screen. A strip
-    // that starts on screen or below grows downward, off screen, so its height
-    // must not be added to the scroll offset.
-    //
-    // Items are ordered, so anything with a smaller index than the first
-    // visible strip is above the screen even when the listener has already
-    // dropped it from its list. The first visible strip counts as above only
-    // while its top edge is above the screen top. Positions come from the last
-    // layout, so they can lag behind a fast fling: a stale answer here means a
-    // missed correction (a small shift), never a wrong one (a skipped page).
-    final positions = _itemPositionsListener.itemPositions.value;
-    if (positions.isEmpty) return;
-    var firstVisible = positions.first.index;
-    ItemPosition? firstVisiblePosition;
-    for (final p in positions) {
-      if (p.index <= firstVisible) {
-        firstVisible = p.index;
-        firstVisiblePosition = p;
-      }
-    }
-    if (index > firstVisible) return;
-    if (index == firstVisible &&
-        (firstVisiblePosition?.itemLeadingEdge ?? 0) >= 0) {
-      return;
-    }
-
-    _pendingHeightDelta += delta;
-    if (_heightDeltaScheduled) return;
-    _heightDeltaScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _heightDeltaScheduled = false;
-      final adj = _pendingHeightDelta;
-      _pendingHeightDelta = 0;
-      if (adj == 0 || !mounted) return;
-      _scrollOffsetCtrl.animateScroll(
-        offset: adj,
-        duration: Duration.zero,
-      );
-    });
-  }
-
   /// Listens for scroll position changes.
   ///
   /// When the user scrolls into a page belonging to a different chapter,
@@ -1003,11 +933,9 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return;
 
-    // Hold the restored position until the user takes over. First-layout
-    // reports start at index 0 and strips above the target change height as
-    // they decode, so tracking them here would save page 0 over the saved
-    // page. [_onUserScroll] clears this; [_onContinuousPageImageLoaded]
-    // re-anchors the list while it is set.
+    // Hold the restored position until the user takes over. The list opens
+    // on the saved page; tracking the first layout reports would save page 0
+    // over it. [_onUserScroll] clears the hold.
     if (_restoreIndex != null) return;
 
     final top = _topmostVisible(positions);
@@ -1083,20 +1011,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   /// visible page from here on.
   void _onUserScroll() {
     if (_restoreIndex != null) _restoreIndex = null;
-  }
-
-  /// Re-anchors a pending resume when a strip's image decodes. Strips above
-  /// the target were measured from placeholder height, so the list offset
-  /// can drift while they resolve. Mangayomi re-jumps to the saved page on
-  /// each page load until the user scrolls.
-  void _onContinuousPageImageLoaded(int flatIndex) {
-    final target = _restoreIndex;
-    if (target == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _restoreIndex != target) return;
-      if (!_itemScrollCtrl.isAttached) return;
-      _itemScrollCtrl.jumpTo(index: target);
-    });
   }
 
   void _goToPage(int flatIndex) {
@@ -1855,10 +1769,8 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     onLongPressAt: _showLongPressMenu,
     onRetryPage: _retryPage,
     pageRetryTokens: Map<int, int>.from(_pageRetryTokens),
-    onItemHeightChanged: _onItemHeightChanged,
     initialScrollIndex: _restoreIndex,
     onUserScroll: _onUserScroll,
-    onPageImageLoaded: _onContinuousPageImageLoaded,
   );
 
   @override
@@ -1959,7 +1871,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                                 props: pageProps,
                                 itemScrollController: _itemScrollCtrl,
                                 itemPositionsListener: _itemPositionsListener,
-                                scrollOffsetController: _scrollOffsetCtrl,
                               )
                             : MangaImageViewPaged(
                                 props: pageProps,
