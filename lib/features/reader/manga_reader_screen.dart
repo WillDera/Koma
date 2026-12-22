@@ -51,7 +51,6 @@ import 'reader_settings_sheet.dart';
 import 'views/manga_image_view_paged.dart';
 import 'views/manga_image_view_webtoon.dart';
 import 'views/reader_view_props.dart';
-import 'widgets/chapter_list_dialog.dart';
 import 'widgets/color_filter_widget.dart';
 import 'widgets/image_actions_dialog.dart';
 import 'widgets/navigation_overlay.dart';
@@ -270,23 +269,18 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
   }
 
   void _applySystemUI() {
-    if (_settings.fullscreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-      SystemChrome.setSystemUIOverlayStyle(
-        const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.black,
-        ),
-      );
-    } else {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      SystemChrome.setSystemUIOverlayStyle(
-        const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.black,
-        ),
-      );
-    }
+    // Hide the phone's status and navigation bars while reading with the
+    // toolbars hidden, or when the fullscreen setting is on.
+    final hideSystemBars = _settings.fullscreen || !_showToolbar.value;
+    SystemChrome.setEnabledSystemUIMode(
+      hideSystemBars ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.black,
+      ),
+    );
   }
 
   void _restoreSystemUI() {
@@ -891,7 +885,10 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
     _elapsedReadingSeconds = 0;
   }
 
-  void _toggleToolbar() => _showToolbar.value = !_showToolbar.value;
+  void _toggleToolbar() {
+    _showToolbar.value = !_showToolbar.value;
+    _applySystemUI();
+  }
 
   // ── Scroll listener (continuous modes — webtoon, long strip) ──
 
@@ -1378,23 +1375,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
         );
 
     await _updateBookmarkState(force: true);
-  }
-
-  void _showChapterList() {
-    if (widget.mangaId == null) return;
-    showDialog<MangaChapter>(
-      context: context,
-      builder: (ctx) => ChapterListDialog(
-        mangaId: widget.mangaId!,
-        sourceId: widget.sourceId,
-        mangaUrl: widget.mangaUrl,
-        currentChapterUrl: widget.chapterUrl,
-      ),
-    ).then((result) {
-      if (result != null && mounted) {
-        _reloadWithChapter(result);
-      }
-    });
   }
 
   /// Download the current chapter, or the next few, without leaving the page.
@@ -1919,6 +1899,7 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                         ValueListenableBuilder<bool>(
                           valueListenable: _isBookmarked,
                           builder: (_, bookmarked, _) => ReaderAppBar(
+                            mangaName: _mangaTitle,
                             chapterName:
                                 _currentChapter?.name ?? widget.chapterName,
                             isBookmarked: bookmarked,
@@ -1931,7 +1912,6 @@ class _MangaReaderScreenState extends ConsumerState<MangaReaderScreen>
                               });
                             },
                             onBookmarkToggle: _toggleBookmark,
-                            onChapterList: _showChapterList,
                           ),
                         ),
                         ValueListenableBuilder<int>(

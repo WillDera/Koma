@@ -347,7 +347,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     unawaited(rememberExploreSearch(q));
 
     // Books stay independent so LibGen timeouts never block manga rows.
-    final books = await _svc().search(q).then<List<SourceSearchResult>>(
+    final svc = _svc();
+    final books = await svc.search(q).then<List<SourceSearchResult>>(
       (v) => v,
       onError: (_) => <SourceSearchResult>[],
     );
@@ -356,6 +357,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       _results = books;
       _searching = false;
     });
+    if (books.isEmpty && svc.welibNeedsVerification) {
+      StashToast.show(
+        context,
+        message:
+            'WeLib needs verification. Open Settings → Sources → Verify WeLib, complete the check, then search again.',
+        icon: Icons.info_outline,
+      );
+    }
     // Fire-and-forget; no-ops when the Settings toggle is off.
     unawaited(ref.read(discoverMetadataProvider.notifier).enqueue(books));
   }
@@ -458,7 +467,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       return;
     }
 
-    if (result.tag == 'libgen' || result.tag == 'annas-archive') {
+    if (result.tag == 'libgen' ||
+        result.tag == 'annas-archive' ||
+        result.tag == 'welib') {
       await _pickMirrorAndDownload(context, result);
     } else {
       await _downloadDirect(result, result.downloadUrl!);
@@ -473,6 +484,16 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     final links = await _svc().showDownloadOptions(result);
     if (!mounted) return;
     if (links.isEmpty) {
+      if (result.tag == 'welib') {
+        StashToast.show(
+          context,
+          message: _svc().welibNeedsVerification
+              ? 'WeLib needs verification. Open Settings → Sources → Verify WeLib, complete the check, then try again.'
+              : 'WeLib has not given a download link yet. Try again in a few seconds.',
+          icon: Icons.info_outline,
+        );
+        return;
+      }
       if (result.tag == 'annas-archive') {
         StashToast.show(
           context,

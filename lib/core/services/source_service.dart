@@ -7,6 +7,7 @@ import 'package:html/parser.dart' as html_parser;
 
 import 'annas_archive_service.dart';
 import 'app_storage.dart';
+import 'welib_service.dart';
 import '../models/source.dart';
 import '../repositories/repositories.dart';
 import 'ebook_service.dart';
@@ -223,9 +224,18 @@ class SourceService {
   final Repositories _repos;
   final EbookService _ebook;
   final AnnasArchiveService _annas;
+  final WelibService _welib;
 
-  SourceService(this._repos, this._ebook, [AnnasArchiveService? annas])
-      : _annas = annas ?? AnnasArchiveService();
+  SourceService(
+    this._repos,
+    this._ebook, [
+    AnnasArchiveService? annas,
+    WelibService? welib,
+  ]) : _annas = annas ?? AnnasArchiveService(),
+       _welib = welib ?? WelibService();
+
+  /// True when the last WeLib request hit its human-check page.
+  bool get welibNeedsVerification => _welib.needsVerification;
 
   http_io.IOClient _client() {
     return http_io.IOClient(HttpClient());
@@ -252,6 +262,7 @@ class SourceService {
 
   Future<List<SourceSearchResult>> search(String query) async {
     if (query.trim().isEmpty) return [];
+    _welib.resetVerificationFlag();
     final sources = await _repos.stats.getSources();
     final active = sources.where((s) => s.enabled).toList();
     if (active.isEmpty) return [];
@@ -276,6 +287,8 @@ class SourceService {
         return _searchLibGen(source, query);
       case 'annas-archive':
         return _searchAnnasArchive(source, query);
+      case 'welib':
+        return _searchWelib(source, query);
       default:
         return [];
     }
@@ -299,6 +312,39 @@ class SourceService {
             md5: h.md5,
             sourceName: source.name,
             tag: 'annas-archive',
+          ),
+        )
+        .toList(growable: false);
+
+    if (source.fileExtensions.isNotEmpty) {
+      final allowed = source.fileExtensions.map((e) => e.toLowerCase()).toSet();
+      results = results.where((r) {
+        final ext = (r.extension ?? '').toLowerCase().replaceAll('.', '');
+        return ext.isNotEmpty && allowed.contains(ext);
+      }).toList();
+    }
+    return results;
+  }
+
+  Future<List<SourceSearchResult>> _searchWelib(
+    Source source,
+    String query,
+  ) async {
+    final result = await _welib.search(source, query);
+    var results = result.hits
+        .map(
+          (h) => SourceSearchResult(
+            title: h.title,
+            author: h.author,
+            year: h.year,
+            size: h.size,
+            extension: h.format,
+            language: h.language,
+            poster: h.poster,
+            downloadUrl: h.detailPageUrl,
+            md5: h.md5,
+            sourceName: source.name,
+            tag: 'welib',
           ),
         )
         .toList(growable: false);
@@ -527,6 +573,15 @@ class SourceService {
   Future<Map<String, String>> showDownloadOptions(
     SourceSearchResult result,
   ) async {
+    if (result.tag == 'welib') {
+      final md5 = result.md5 ?? _md5FromUrl(result.downloadUrl ?? '');
+      if (md5 == null || md5.length != 32) return {};
+      final detailUri = Uri.tryParse(result.downloadUrl ?? '');
+      final base = detailUri != null && detailUri.hasScheme
+          ? '${detailUri.scheme}://${detailUri.authority}'
+          : kWelibDefaultBaseUrl;
+      return _welib.downloadOptions(base, md5);
+    }
     if (result.tag == 'annas-archive') {
       final md5 =
           result.md5 ?? _md5FromUrl(result.downloadUrl ?? '');

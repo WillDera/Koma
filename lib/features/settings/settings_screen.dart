@@ -30,6 +30,8 @@ import '../../core/services/group_download_rules.dart';
 import '../../core/services/local_cbz_prefs.dart';
 import '../../core/services/local_cbz_scanner.dart';
 import '../../core/services/annas_archive_prefs.dart';
+import '../../core/services/source_webview_bridge.dart';
+import '../../core/services/welib_service.dart';
 import '../../core/services/metadata_enrichment_service.dart';
 import '../../core/services/security_prefs.dart';
 import '../../core/services/user_profile.dart';
@@ -375,6 +377,8 @@ class _SourcesAndPluginsPage extends StatelessWidget {
     return const Column(
       children: [
         _SourcesSection(),
+        SizedBox(height: 20),
+        _WelibSection(),
         SizedBox(height: 20),
         _PluginsSection(),
       ],
@@ -2824,6 +2828,46 @@ class _AnnasArchiveKeysSectionState extends State<_AnnasArchiveKeysSection> {
   }
 }
 
+// ─── WeLib human check ─────────────────────────────────────────────────
+class _WelibSection extends StatelessWidget {
+  const _WelibSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSection(
+      title: 'WeLib',
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      footer:
+          'WeLib asks for a one-time human check before search and downloads. '
+          'Open WeLib below, complete the check, then search again. '
+          'The app keeps the verified session cookies.',
+      children: [
+        SettingsRow(
+          icon: Icons.verified_user_outlined,
+          title: 'Verify WeLib',
+          subtitle: 'Open WeLib in WebView and complete the check',
+          onTap: () async {
+            try {
+              await SourceWebViewBridge.open(
+                url: '$kWelibDefaultBaseUrl/search?q=books',
+                sourceId: '',
+                title: 'Verify WeLib',
+              );
+            } catch (e) {
+              if (!context.mounted) return;
+              StashToast.show(
+                context,
+                message: 'WebView failed: $e',
+                icon: Icons.error_outline,
+              );
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
 // ─── Sources ─────────────────────────────────────────────────────────
 class _SourcesSection extends ConsumerStatefulWidget {
   const _SourcesSection();
@@ -2901,7 +2945,7 @@ class _SourcesSectionState extends ConsumerState<_SourcesSection> {
       title: 'Ebook sources',
       padding: const EdgeInsets.symmetric(horizontal: 16),
       footer:
-          'Discover searches all enabled sources. You can add multiple entries with the same tag (e.g. several LibGen mirrors or Anna\'s Archive rows with different language filters).',
+          'Discover searches all enabled sources. You can add multiple entries with the same tag (e.g. several LibGen mirrors, WeLib or Anna\'s Archive rows with different language filters).',
       children: [
         ..._sources.map(
           (s) => _SourceRow(
@@ -2991,6 +3035,10 @@ Future<Source?> _sourceDialog(BuildContext context, Source? existing) async {
                 value: 'annas-archive',
                 child: Text("Anna's Archive"),
               ),
+              DropdownMenuItem(
+                value: 'welib',
+                child: Text('WeLib'),
+              ),
             ],
             onChanged: (v) {
               if (v != null) setDlgState(() => tag = v);
@@ -3005,9 +3053,11 @@ Future<Source?> _sourceDialog(BuildContext context, Source? existing) async {
           TextField(
             controller: urlCtrl,
             decoration: InputDecoration(
-              hintText: tag == 'annas-archive'
-                  ? 'Base URL (e.g. https://annas-archive.gl)'
-                  : 'Base URL (e.g. https://libgen.li/index.php)',
+              hintText: switch (tag) {
+                'annas-archive' => 'Base URL (e.g. https://annas-archive.gl)',
+                'welib' => 'Base URL (e.g. https://welib.gl)',
+                _ => 'Base URL (e.g. https://libgen.li/index.php)',
+              },
             ),
           ),
           const SizedBox(height: 12),
