@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,6 +14,10 @@ class DownloadStore {
   static const _prefsKey = 'active_chapter_downloads';
   static const _pausedKey = 'chapter_downloads_paused';
   static const _runnerKey = 'chapter_download_runner'; // none | ui | wm
+  static const _runnerHeartbeatKey = 'chapter_download_runner_heartbeat';
+
+  File get _runnerLockFile =>
+      File('${Directory.systemTemp.path}/koma_download_runner.lock');
 
   Future<SharedPreferences> get _prefs async {
     final prefs = await SharedPreferences.getInstance();
@@ -71,5 +76,101 @@ class DownloadStore {
   Future<void> setRunner(String runner) async {
     final prefs = await _prefs;
     await prefs.setString(_runnerKey, runner);
+  }
+
+  /// Marks the current runner as alive (called periodically while draining).
+  Future<void> touchRunner() async {
+    final prefs = await _prefs;
+    await prefs.setInt(
+      _runnerHeartbeatKey,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// True when a runner wrote a heartbeat within [staleAfter].
+  Future<bool> isRunnerAlive(Duration staleAfter) async {
+    final prefs = await _prefs;
+    final beat = prefs.getInt(_runnerHeartbeatKey) ?? 0;
+    if (beat <= 0) return false;
+    final age = DateTime.now().millisecondsSinceEpoch - beat;
+    return age >= 0 && age < staleAfter.inMilliseconds;
+  }
+
+  /// Atomically claims the single runner slot across isolates. Returns a
+  /// release token, or null when another live runner already holds the lock.
+  Future<String?> claimRunner(String runnerName, Duration staleAfter) async {
+    final file = _runnerLockFile;
+    final token =
+        '$runnerName:${DateTime.now().microsecondsSinceEpoch}:${identityHashCode(this)}';
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await file.parent.create(recursive: true);
+        await file.create(exclusive: true);
+        await file.writeAsString(token, flush: true);
+        await setRunner(runnerName);
+        await touchRunner();
+        return token;
+      } on FileSystemException {
+        var current = '';
+        var recentlyCreated = false;
+        try {
+          current = await file.readAsString();
+          final stat = await file.stat();
+          final ageMs = DateTime.now().millisecondsSinceEpoch -
+              stat.modified.millisecondsSinceEpoch;
+          recentlyCreated = ageMs >= 0 && ageMs < 3000;
+        } catch (_) {}
+        // The creator may still be writing its token / heartbeat.
+        if (recentlyCreated) return null;
+        if (current.isNotEmpty && await isRunnerAlive(staleAfter)) return null;
+        // Move the stale lock aside atomically without touching a fresh lock
+        // another isolate may create in its place.
+        final aside =
+            '${file.path}.stale.${DateTime.now().microsecondsSinceEpoch}';
+        try {
+          await file.rename(aside);
+          try {
+            await File(aside).delete();
+          } catch (_) {}
+        } on FileSystemException {
+          // Another isolate already handled it; retry the claim.
+        }
+      } catch (_) {
+        // Filesystem lock unavailable: fall back to the prefs check.
+        final current = await runner();
+        if ((current == 'ui' || current == 'wm') &&
+            await isRunnerAlive(staleAfter)) {
+          return null;
+        }
+        await setRunner(runnerName);
+        await touchRunner();
+        return '$token:fallback';
+      }
+    }
+    return null;
+  }
+
+  Future<void> releaseRunner(String? token) async {
+    if (token == null) return;
+    try {
+      final file = _runnerLockFile;
+      if (!await file.exists()) return;
+      final current = await file.readAsString();
+      if (current == token) await file.delete();
+    } catch (_) {}
+  }
+
+  /// Removes a dead runner's lock file. Only deletes a lock owned by [runner]
+  /// (or an unfinished empty lock), so a new owner from another isolate is not
+  /// displaced.
+  Future<void> clearRunnerLock(String runner) async {
+    try {
+      final file = _runnerLockFile;
+      if (!await file.exists()) return;
+      final current = await file.readAsString();
+      if (current.isEmpty || current.startsWith('$runner:')) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 }

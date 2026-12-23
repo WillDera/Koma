@@ -57,6 +57,8 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class DalvikServer(
     private val context: Context,
@@ -967,13 +969,16 @@ class DalvikServer(
         page: Page,
         file: File,
         chapterName: String,
+        cancelled: () -> Boolean = { false },
     ): Boolean {
         var lastError: Exception? = null
         for (attempt in 0 until 3) {
+            if (cancelled()) return false
             try {
                 if (page.imageUrl.isNullOrEmpty()) {
                     page.imageUrl = runBlocking { src.getImageUrl(page) }
                 }
+                if (cancelled()) return false
                 if (page.imageUrl.isNullOrEmpty()) {
                     throw IOException("empty imageUrl for page ${page.index}")
                 }
@@ -986,6 +991,7 @@ class DalvikServer(
                     if (bytes == null || bytes.isEmpty()) {
                         throw IOException("empty body for page ${page.index}")
                     }
+                    if (cancelled()) return false
                     file.parentFile?.mkdirs()
                     // Write via temp then rename so a crashed attempt does not
                     // leave a truncated JPEG counted as "exists".
@@ -1007,7 +1013,7 @@ class DalvikServer(
                     "download: page ${page.index} of $chapterName " +
                         "attempt ${attempt + 1}/3 failed: ${e.message}",
                 )
-                if (attempt < 2) {
+                if (attempt < 2 && !cancelled()) {
                     try {
                         Thread.sleep((2L shl attempt) * 1000L)
                     } catch (_: InterruptedException) {
@@ -1109,6 +1115,20 @@ class DalvikServer(
      */
     private fun streamDownloadChapters(output: OutputStream, root: JsonObject) {
         beginNdjsonResponse(output)
+        val outputLock = Any()
+        val clientGone = AtomicBoolean(false)
+        fun writeLine(obj: JsonObject): Boolean {
+            if (clientGone.get()) return false
+            return try {
+                synchronized(outputLock) {
+                    writeNdjsonLine(output, obj)
+                }
+                true
+            } catch (e: IOException) {
+                clientGone.set(true)
+                false
+            }
+        }
         try {
             val mangaUrl = root.str("mangaUrl")
             if (mangaUrl == null) {
@@ -1129,6 +1149,7 @@ class DalvikServer(
                 ?: emptyList()
             val sourceId = root.str("sourceId") ?: ""
             val data = (root["data"] as? JsonPrimitive)?.content
+            val pageConcurrency = 4
 
             withLoadedExtension(root.str("sourceId"), data) { src ->
                 val mangaKey = sha256(mangaUrl).take(16)
@@ -1137,18 +1158,18 @@ class DalvikServer(
                 val result = mutableMapOf<String, List<String>>()
                 for ((i, chapterUrl) in chapterUrls.withIndex()) {
                     if (chapterUrl.isBlank()) continue
+                    if (clientGone.get()) return@withLoadedExtension
                     val chName = chapterNames.getOrElse(i) { chapterUrl }
                     val chKey = sha256(chapterUrl).take(16)
                     val chDir = File(baseDir, chKey)
                     chDir.mkdirs()
-                    fun emitProgress(done: Int, total: Int) {
-                        writeNdjsonLine(output, buildJsonObject {
+                    fun emitProgress(done: Int, total: Int): Boolean =
+                        writeLine(buildJsonObject {
                             put("type", "progress")
                             put("chapterUrl", chapterUrl)
                             put("done", done)
                             put("total", total)
                         })
-                    }
                     try {
                         val chapter = SChapter.create().apply {
                             url = chapterUrl
@@ -1166,43 +1187,67 @@ class DalvikServer(
                             Log.w(TAG, "download: empty page list for $chName")
                             continue
                         }
-                        emitProgress(0, pages.size)
-                        val localPaths = mutableListOf<String>()
-                        var allOk = true
-                        var aborted = false
-                        for ((pageIdx, page) in pages.withIndex()) {
-                            try {
-                                val file = File(chDir, "${page.index}.jpg")
-                                if (file.exists() && file.length() > 0L) {
-                                    localPaths.add(file.absolutePath)
-                                } else {
-                                    val saved = downloadPageWithRetry(src, page, file, chName)
-                                    if (saved) {
-                                        localPaths.add(file.absolutePath)
-                                    } else {
-                                        allOk = false
+                        if (!emitProgress(0, pages.size)) {
+                            return@withLoadedExtension
+                        }
+                        // Mihon Downloader parity: pages download in parallel
+                        // (independent files), bounded to avoid host throttling.
+                        val localPaths = arrayOfNulls<String>(pages.size)
+                        val successCount = AtomicInteger(0)
+                        val completed = AtomicInteger(0)
+                        val gate = Semaphore(pageConcurrency)
+                        runBlocking {
+                            coroutineScope {
+                                pages.withIndex().map { (slot, page) ->
+                                    async(Dispatchers.IO) {
+                                        if (clientGone.get()) return@async
+                                        gate.withPermit {
+                                            if (clientGone.get()) return@withPermit
+                                            val file = File(chDir, "${page.index}.jpg")
+                                            val saved = try {
+                                                if (file.exists() && file.length() > 0L) {
+                                                    true
+                                                } else {
+                                                    downloadPageWithRetry(
+                                                        src,
+                                                        page,
+                                                        file,
+                                                        chName,
+                                                        cancelled = { clientGone.get() },
+                                                    )
+                                                }
+                                            } catch (e: Exception) {
+                                                Log.w(
+                                                    TAG,
+                                                    "download: page ${page.index} of $chName failed: ${e.message}",
+                                                )
+                                                false
+                                            }
+                                            if (saved) {
+                                                localPaths[slot] = file.absolutePath
+                                                successCount.incrementAndGet()
+                                            }
+                                            val done = completed.incrementAndGet()
+                                            // Client disconnect (cancel/pause) stops
+                                            // further pages; writeLine sets clientGone.
+                                            emitProgress(done, pages.size)
+                                        }
                                     }
-                                }
-                                emitProgress(pageIdx + 1, pages.size)
-                            } catch (e: java.io.IOException) {
-                                // Client closed the socket (cancel/pause).
-                                Log.w(TAG, "download: client disconnected, aborting", e)
-                                aborted = true
-                                break
+                                }.awaitAll()
                             }
                         }
-                        if (aborted) {
+                        if (clientGone.get()) {
                             return@withLoadedExtension
                         }
                         // Mihon Downloader parity: only report success when
                         // every page file exists.
-                        if (allOk && localPaths.size == pages.size) {
-                            result[chapterUrl] = localPaths
+                        if (successCount.get() == pages.size) {
+                            result[chapterUrl] = localPaths.filterNotNull()
                         } else {
                             Log.w(
                                 TAG,
                                 "download: incomplete $chName " +
-                                    "${localPaths.size}/${pages.size} pages",
+                                    "${successCount.get()}/${pages.size} pages",
                             )
                         }
                     } catch (e: Exception) {
@@ -1211,7 +1256,8 @@ class DalvikServer(
                         Log.e(TAG, "download: chapter failed $chName", e)
                     }
                 }
-                writeNdjsonLine(output, buildJsonObject {
+                if (clientGone.get()) return@withLoadedExtension
+                writeLine(buildJsonObject {
                     put("type", "result")
                     put("chapters", result.toJsonElement())
                 })
@@ -1219,10 +1265,12 @@ class DalvikServer(
         } catch (e: Exception) {
             Log.e(TAG, "streamDownloadChapters: fatal", e)
             try {
-                writeNdjsonLine(output, buildJsonObject {
-                    put("type", "error")
-                    put("message", e.message ?: "Download failed")
-                })
+                if (!clientGone.get()) {
+                    writeNdjsonLine(output, buildJsonObject {
+                        put("type", "error")
+                        put("message", e.message ?: "Download failed")
+                    })
+                }
             } catch (_: Exception) {
             }
         }

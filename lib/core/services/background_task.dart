@@ -32,8 +32,9 @@ void backgroundCallbackDispatcher() {
     try {
       if (task == kLibraryPollTaskName) {
         await _pollLibraryAndNotify();
+        return true;
       } else if (task == kDownloadTaskName) {
-        await _drainDownloadQueue();
+        return await _drainDownloadQueue();
       }
       return true;
     } catch (_) {
@@ -83,10 +84,18 @@ Future<void> _pollLibraryAndNotify() async {
 
 /// Background drain of the persisted download queue when the UI isolate is
 /// not the active runner (app backgrounded / killed mid-queue).
-Future<void> _drainDownloadQueue() async {
+///
+/// Returns false to ask WorkManager to retry when a live runner still owns
+/// the queue, so a process killed while the saved runner is 'ui' is taken over
+/// once its heartbeat goes stale.
+Future<bool> _drainDownloadQueue() async {
   final store = DownloadStore();
-  if (await store.isPaused()) return;
-  if (await store.runner() == 'ui') return;
+  if (await store.isPaused()) return true;
+  final savedRunner = await store.runner();
+  if ((savedRunner == 'ui' || savedRunner == 'wm') &&
+      await store.isRunnerAlive(DownloadManager.runnerStaleAfter)) {
+    return false;
+  }
 
   final isar = await openIsar();
   final repos = Repositories(isar);
@@ -99,13 +108,18 @@ Future<void> _drainDownloadQueue() async {
     repositories: repos,
   );
   await mgr.restore(autoStart: false);
-  if (mgr.queue.isEmpty || await store.isPaused()) return;
+  if (mgr.queue.isEmpty || await store.isPaused()) return true;
 
-  // Prefer pending queue items only — ERROR stays until explicit retry.
-  // Treating ERROR as work re-queued races with the UI and spawned a second
+  // Prefer pending queue items only — restored ERROR rows wait for retry.
+  // Treating them as work races with the UI and spawned a second
   // FlutterEngine (looked like a crash).
   final needsWork = mgr.queue.any((d) => d.status == DownloadState.queue);
-  if (!needsWork) return;
+  if (!needsWork) return true;
 
-  await mgr.runUntilIdle(runner: 'wm');
+  // Atomic claim: if a new UI runner claimed the queue during startup, do
+  // not take it over. Return false so WorkManager retries later.
+  final token = await store.claimRunner('wm', DownloadManager.runnerStaleAfter);
+  if (token == null) return false;
+  await mgr.runUntilIdle(runner: 'wm', token: token);
+  return true;
 }

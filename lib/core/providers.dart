@@ -113,6 +113,8 @@ class DownloadManagerNotifier extends Notifier<DownloadQueueSnapshot>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      // Keep a WorkManager fallback running. It retries while the UI runner
+      // heartbeat is fresh and takes over if the process dies.
       unawaited(manager.scheduleBackgroundIfNeeded());
     }
   }
