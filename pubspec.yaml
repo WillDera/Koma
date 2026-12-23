@@ -1,7 +1,7 @@
 name: koma
 description: "A hybrid reader + knowledge snippet manager."
 publish_to: 'none'
-version: 2.74.8+442
+version: 2.74.9+443
 
 environment:
   sdk: ^3.12.2
@@ -139,8 +139,8 @@ flutter:
 # resource name; overwriting the same mipmap often leaves the old icon until
 # uninstall. Remove the previous mipmap-*/*.png files after regenerating.
 flutter_launcher_icons:
-  android: "ic_launcher_hon"
-  image_path: "app_icons/hon_sb.png"
+  android: "ic_launcher_hon_halloween"
+  image_path: "app_icons/hon_halloween_square.png"
   min_sdk_android: 21
   # adaptive_icon_background: "#161720"
   # adaptive_icon_foreground: "app_icons/hon_adaptive_fg.png"

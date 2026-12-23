@@ -23,7 +23,7 @@
     <application
         android:label="Koma"
         android:name=".KomaApplication"
-        android:icon="@mipmap/ic_launcher_hon"
+        android:icon="@mipmap/ic_launcher_hon_halloween"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true">
         <activity
