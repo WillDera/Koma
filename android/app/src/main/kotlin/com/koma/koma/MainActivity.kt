@@ -356,52 +356,6 @@ class MainActivity : FlutterFragmentActivity() {
                 "getDeviceConstraints" -> {
                     result.success(DeviceConstraintsPublisher.snapshot(applicationContext))
                 }
-                "startDownloadService" -> {
-                    try {
-                        val title = call.argument<String>("title") ?: "Downloading chapters"
-                        val body = call.argument<String>("body") ?: "Preparing queue"
-                        val done = (call.argument<Any?>("done") as? Number)?.toInt() ?: 0
-                        val total = (call.argument<Any?>("total") as? Number)?.toInt() ?: 0
-                        DownloadForegroundService.start(
-                            applicationContext,
-                            title,
-                            body,
-                            done,
-                            total,
-                        )
-                        result.success(null)
-                    } catch (e: Throwable) {
-                        Log.w("DownloadService", "startDownloadService failed", e)
-                        result.success(null)
-                    }
-                }
-                "updateDownloadService" -> {
-                    try {
-                        val title = call.argument<String>("title") ?: "Downloading chapters"
-                        val body = call.argument<String>("body") ?: "Preparing queue"
-                        val done = (call.argument<Any?>("done") as? Number)?.toInt() ?: 0
-                        val total = (call.argument<Any?>("total") as? Number)?.toInt() ?: 0
-                        DownloadForegroundService.update(
-                            applicationContext,
-                            title,
-                            body,
-                            done,
-                            total,
-                        )
-                        result.success(null)
-                    } catch (e: Throwable) {
-                        Log.w("DownloadService", "updateDownloadService failed", e)
-                        result.success(null)
-                    }
-                }
-                "stopDownloadService" -> {
-                    try {
-                        DownloadForegroundService.stop(applicationContext)
-                    } catch (e: Throwable) {
-                        Log.w("DownloadService", "stopDownloadService failed", e)
-                    }
-                    result.success(null)
-                }
                 "installApkViaPackageInstaller" -> {
                     Thread {
                         try {

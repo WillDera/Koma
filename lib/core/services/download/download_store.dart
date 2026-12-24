@@ -15,6 +15,7 @@ class DownloadStore {
   static const _pausedKey = 'chapter_downloads_paused';
   static const _runnerKey = 'chapter_download_runner'; // none | ui | wm
   static const _runnerHeartbeatKey = 'chapter_download_runner_heartbeat';
+  static const _runnerStopKey = 'chapter_download_runner_stop';
 
   File get _runnerLockFile =>
       File('${Directory.systemTemp.path}/koma_download_runner.lock');
@@ -78,6 +79,12 @@ class DownloadStore {
     await prefs.setString(_runnerKey, runner);
   }
 
+  /// Asks the runner that owns [token] to stop before the next check.
+  Future<void> requestRunnerStop(String token) async {
+    final prefs = await _prefs;
+    await prefs.setString(_runnerStopKey, token);
+  }
+
   /// Marks the current runner as alive (called periodically while draining).
   Future<void> touchRunner() async {
     final prefs = await _prefs;
@@ -96,6 +103,37 @@ class DownloadStore {
     return age >= 0 && age < staleAfter.inMilliseconds;
   }
 
+  /// Current lock file token, or null when no lock file exists.
+  Future<String?> runnerLockToken() async {
+    try {
+      final file = _runnerLockFile;
+      if (!await file.exists()) return null;
+      final token = (await file.readAsString()).trim();
+      return token.isEmpty ? null : token;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns the runner name that owns the lock file, or null when no lock
+  /// file exists.
+  Future<String?> runnerLockOwner() async {
+    final token = await runnerLockToken();
+    if (token == null) return null;
+    final idx = token.indexOf(':');
+    return idx <= 0 ? null : token.substring(0, idx);
+  }
+
+  /// True while [token] still owns the lock file and was not asked to stop.
+  Future<bool> canRunnerContinue(String token) async {
+    if (token.endsWith(':fallback')) return true;
+    final current = await runnerLockToken();
+    if (current != token) return false;
+    final prefs = await _prefs;
+    if (prefs.getBool(_pausedKey) ?? false) return false;
+    return prefs.getString(_runnerStopKey) != token;
+  }
+
   /// Atomically claims the single runner slot across isolates. Returns a
   /// release token, or null when another live runner already holds the lock.
   Future<String?> claimRunner(String runnerName, Duration staleAfter) async {
@@ -107,8 +145,13 @@ class DownloadStore {
         await file.parent.create(recursive: true);
         await file.create(exclusive: true);
         await file.writeAsString(token, flush: true);
-        await setRunner(runnerName);
-        await touchRunner();
+        final prefs = await _prefs;
+        await prefs.remove(_runnerStopKey);
+        await prefs.setString(_runnerKey, runnerName);
+        await prefs.setInt(
+          _runnerHeartbeatKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
         return token;
       } on FileSystemException {
         var current = '';

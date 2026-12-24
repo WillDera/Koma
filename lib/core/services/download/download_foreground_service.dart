@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 class DownloadForegroundService {
   DownloadForegroundService._();
 
-  static const _channel = MethodChannel('com.koma.koma/system');
+  static const _channel = MethodChannel('com.koma.koma/download_service');
   static bool _running = false;
   static int _generation = 0;
 
@@ -30,7 +30,8 @@ class DownloadForegroundService {
       if (generation != _generation && !_running) {
         await _channel.invokeMethod('stopDownloadService');
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('DownloadForegroundService.start failed: $e');
       if (generation == _generation) _running = false;
     }
   }
@@ -53,7 +54,7 @@ class DownloadForegroundService {
   }
 
   static Future<void> stop() async {
-    if (!_running) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     _generation++;
     _running = false;
     try {

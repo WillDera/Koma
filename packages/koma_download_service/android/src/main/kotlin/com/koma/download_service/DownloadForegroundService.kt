@@ -1,4 +1,4 @@
-package com.koma.koma
+package com.koma.download_service
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,8 +15,8 @@ import androidx.core.app.NotificationManagerCompat
 
 /**
  * Foreground service for the chapter download queue (Mihon DownloadService
- * parity). Keeps the process alive and unfrozen while the queue runs in the
- * Flutter UI isolate, so minimizing the app does not pause or fail downloads.
+ * parity). Keeps the process alive and unfrozen while the queue runs in the UI
+ * isolate or the WorkManager recovery isolate.
  */
 class DownloadForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

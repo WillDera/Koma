@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Keeps the chapter download queue alive while the app is minimized
+             or while the WorkManager recovery runner is active. -->
+        <service
+            android:name="com.koma.download_service.DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

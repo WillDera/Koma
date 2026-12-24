@@ -10,6 +10,7 @@ import 'package:workmanager/workmanager.dart';
 
 import '../../../eval/dispatch_service.dart';
 import '../../../eval/models/m_chapter.dart';
+import '../../../eval/models/m_pages.dart';
 import '../../repositories/repositories.dart';
 import '../extension_source_resolve.dart';
 import '../download_prefs.dart';
@@ -21,25 +22,37 @@ import 'chapter_download.dart';
 import 'download_foreground_service.dart';
 import 'download_store.dart';
 
-/// Closes the active HTTP client so Dalvik NDJSON streaming aborts.
+/// Closes active HTTP clients so Dalvik NDJSON streaming and page requests
+/// abort immediately.
 class DownloadAbortController {
-  http.Client? _client;
+  final Set<http.Client> _clients = {};
   bool _aborted = false;
 
   bool get isAborted => _aborted;
 
   void attach(http.Client client) {
-    _client = client;
     if (_aborted) {
-      client.close();
+      try {
+        client.close();
+      } catch (_) {}
+      return;
     }
+    _clients.add(client);
+  }
+
+  void detach(http.Client client) {
+    _clients.remove(client);
   }
 
   void abort() {
     _aborted = true;
-    try {
-      _client?.close();
-    } catch (_) {}
+    final clients = _clients.toList();
+    _clients.clear();
+    for (final client in clients) {
+      try {
+        client.close();
+      } catch (_) {}
+    }
   }
 }
 
@@ -96,7 +109,16 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _notificationChain = Future<void>.value();
   int _notificationEpoch = 0;
   Timer? _heartbeatTimer;
+  Timer? _leaseTimer;
+  Timer? _ensureRetryTimer;
+  Future<void>? _ensureFuture;
   String? _runnerToken;
+  bool _preempted = false;
+
+  bool get _stopped => _paused || _preempted;
+  final Map<String, Future<String>> _sourceLoads = {};
+  final Map<String, Future<List<MChapter>>> _chapterListFetches = {};
+  final Map<String, _PageGate> _pageGates = {};
 
   List<ChapterDownload> get queue => List.unmodifiable(_queue);
   bool get isRunning => _running;
@@ -147,8 +169,30 @@ class DownloadManager extends ChangeNotifier {
     if (autoStart &&
         !_paused &&
         _queue.any((d) => d.status == DownloadState.queue)) {
-      if (keepRunner) return;
+      // In the foreground the UI runner takes over from WorkManager so
+      // progress is visible and Resume always controls the queue.
       await startDownloads(retryErrors: false);
+    }
+  }
+
+  /// Called when the app returns to the foreground: reload state written by a
+  /// background runner, then take over the queue if it still has work.
+  Future<void> resumeInForeground() async {
+    if (_running) return;
+    final restored = await _store.restore();
+    _queue
+      ..clear()
+      ..addAll(restored);
+    for (final d in _queue) {
+      if (d.status == DownloadState.downloading) {
+        d.status = DownloadState.queue;
+      }
+      if (d.order >= _orderCounter) _orderCounter = d.order + 1;
+    }
+    _paused = await _store.isPaused();
+    notifyListeners();
+    if (!_paused && _queue.any((d) => d.status == DownloadState.queue)) {
+      await _ensureRunning();
     }
   }
 
@@ -241,18 +285,78 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// Starts the UI runner only when it is idle and queued work exists.
-  Future<void> _ensureRunning() async {
+  Future<void> _ensureRunning() {
+    final existing = _ensureFuture;
+    if (existing != null) return existing;
+    late final Future<void> future;
+    future = _ensureRunningImpl().whenComplete(() {
+      if (identical(_ensureFuture, future)) _ensureFuture = null;
+    });
+    _ensureFuture = future;
+    return future;
+  }
+
+  Future<void> _ensureRunningImpl() async {
     if (_running || _paused) return;
     if (!_queue.any((d) => d.status == DownloadState.queue)) return;
+    final lockOwner = await _store.runnerLockOwner();
+    final savedRunner = await _store.runner();
+    if (lockOwner == 'wm') {
+      final wmToken = await _store.runnerLockToken();
+      if (wmToken != null && await _store.isRunnerAlive(runnerStaleAfter)) {
+        // Ask WorkManager to stop and wait for its lock release so two
+        // runners never write the same chapter at once.
+        await _store.requestRunnerStop(wmToken);
+        _scheduleEnsureRetry();
+        return;
+      }
+      unawaited(_cancelWorkManager());
+    } else if (savedRunner == 'wm') {
+      unawaited(_cancelWorkManager());
+    }
     final token = await _store.claimRunner('ui', runnerStaleAfter);
-    if (token == null) return;
-    if (_running ||
-        _paused ||
-        !_queue.any((d) => d.status == DownloadState.queue)) {
+    if (token == null) {
+      _scheduleEnsureRetry();
+      return;
+    }
+    if (_running || _stopped || !_queue.any((d) => d.status == DownloadState.queue)) {
       await _store.releaseRunner(token);
+      if (!_stopped && _queue.any((d) => d.status == DownloadState.queue)) {
+        _scheduleEnsureRetry();
+      }
       return;
     }
     unawaited(runUntilIdle(runner: 'ui', token: token));
+  }
+
+  void _scheduleEnsureRetry() {
+    if (_stopped || _running || (_ensureRetryTimer?.isActive ?? false)) return;
+    _ensureRetryTimer = Timer(const Duration(seconds: 1), () {
+      _ensureRetryTimer = null;
+      if (_stopped || _running) return;
+      if (!_queue.any((d) => d.status == DownloadState.queue)) return;
+      unawaited(_ensureRunning());
+    });
+  }
+
+  /// Asks a live WorkManager runner to stop (pause, clear, or UI Resume).
+  Future<void> _requestBackgroundStop() async {
+    final token = await _store.runnerLockToken();
+    if (token != null && token.startsWith('wm:')) {
+      await _store.requestRunnerStop(token);
+    }
+  }
+
+  /// Cancels WorkManager only when no live WM runner owns the lock; a live
+  /// runner stops itself from the stop request and releases the lock cleanly.
+  Future<void> _cancelWorkManagerIfIdle() async {
+    final token = await _store.runnerLockToken();
+    if (token != null &&
+        token.startsWith('wm:') &&
+        await _store.isRunnerAlive(runnerStaleAfter)) {
+      return;
+    }
+    await _cancelWorkManager();
   }
 
   Future<void> runUntilIdle({required String runner, String? token}) =>
@@ -271,6 +375,8 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> pauseDownloads() async {
     _paused = true;
+    _ensureRetryTimer?.cancel();
+    _ensureRetryTimer = null;
     _notificationEpoch++;
     await _store.setPaused(true);
     for (final abort in _activeAborts.values.toList()) {
@@ -282,7 +388,8 @@ class DownloadManager extends ChangeNotifier {
       }
     }
     await _persist();
-    await _cancelWorkManager();
+    await _requestBackgroundStop();
+    await _cancelWorkManagerIfIdle();
     await _store.setRunner('none');
     await DownloadForegroundService.stop();
     notifyListeners();
@@ -293,16 +400,19 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> clearQueue() async {
+    _ensureRetryTimer?.cancel();
+    _ensureRetryTimer = null;
     _notificationEpoch++;
     for (final abort in _activeAborts.values.toList()) {
       abort.abort();
     }
     _queue.clear();
     _paused = false;
+    await _requestBackgroundStop();
     await _store.clear();
     await _store.setPaused(false);
     await _store.setRunner('none');
-    await _cancelWorkManager();
+    await _cancelWorkManagerIfIdle();
     await DownloadForegroundService.stop();
     notifyListeners();
     await _enqueueNotification(
@@ -321,7 +431,8 @@ class DownloadManager extends ChangeNotifier {
     await _persist();
     notifyListeners();
     if (_queue.isEmpty) {
-      await _cancelWorkManager();
+      await _requestBackgroundStop();
+      await _cancelWorkManagerIfIdle();
       if (!_running) {
         _notificationEpoch++;
         await _store.setRunner('none');
@@ -379,39 +490,46 @@ class DownloadManager extends ChangeNotifier {
       return;
     }
     _running = true;
+    _preempted = false;
     _runnerToken = lease;
+    _ensureRetryTimer?.cancel();
+    _ensureRetryTimer = null;
+    notifyListeners();
     try {
       await _store.touchRunner();
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 10), (_) {
         unawaited(_store.touchRunner());
       });
-      if (runner == 'ui' &&
-          !_paused &&
-          _queue.any((d) => d.status == DownloadState.queue)) {
-        // Keep the process alive and unfrozen when the app is minimized.
+      _leaseTimer?.cancel();
+      _leaseTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        unawaited(_checkLease(lease));
+      });
+      if (!_paused && _queue.any((d) => d.status == DownloadState.queue)) {
+        // Keep the process alive and unfrozen when the app is minimized or
+        // while the WorkManager recovery runner is active.
         await DownloadForegroundService.start();
         // Drop any stale paused notification; the foreground service owns the
-        // progress notification while the UI runner is active.
+        // progress notification while a runner is active.
         unawaited(
           _enqueueNotification(
             NotificationService.instance.dismissDownloadProgress,
           ),
         );
       }
-      while (!_paused) {
+      while (!_stopped) {
         if (!await DownloadPrefs.canDownloadNow()) {
-          if (runner == 'ui') {
-            unawaited(
-              DownloadForegroundService.update(
-                title: 'Downloading chapters',
-                body: 'Waiting for Wi-Fi / charging',
-                done: 0,
-                total: 0,
-              ),
-            );
+          unawaited(
+            DownloadForegroundService.update(
+              title: 'Downloading chapters',
+              body: 'Waiting for Wi-Fi / charging',
+              done: 0,
+              total: 0,
+            ),
+          );
+          for (var i = 0; i < 15 && !_stopped; i++) {
+            await Future<void>.delayed(const Duration(seconds: 1));
           }
-          await Future<void>.delayed(const Duration(seconds: 15));
           continue;
         }
 
@@ -448,31 +566,54 @@ class DownloadManager extends ChangeNotifier {
     } finally {
       _heartbeatTimer?.cancel();
       _heartbeatTimer = null;
+      _leaseTimer?.cancel();
+      _leaseTimer = null;
       _notificationEpoch++;
+      final wasPreempted = _preempted;
       _activeAborts.clear();
       _inFlight.clear();
       final current = await _store.runner();
       if (current == runner) {
         await _store.setRunner('none');
       }
-      if (runner == 'ui') {
-        await DownloadForegroundService.stop();
+      await DownloadForegroundService.stop();
+      if (!wasPreempted) {
+        if (_queue.isEmpty) {
+          await _enqueueNotification(
+            NotificationService.instance.dismissDownloadProgress,
+          );
+        }
       }
-      if (_queue.isEmpty) {
-        await _enqueueNotification(
-          NotificationService.instance.dismissDownloadProgress,
-        );
-      }
-      notifyListeners();
       // Hold the runner lock until cleanup finishes so no new runner can claim
       // the queue while this loop is still stopping its notification/service.
       if (identical(_runnerToken, lease)) _runnerToken = null;
       await _store.releaseRunner(lease);
       _running = false;
-      if (runner == 'ui' && !_paused) {
+      notifyListeners();
+      if (runner == 'ui' && !_paused && !wasPreempted) {
         unawaited(_ensureRunning());
       }
     }
+  }
+
+  /// Stops this runner when its lock is lost, paused, or a stop was requested
+  /// (Resume in the foreground UI asks WorkManager to stop before taking over).
+  Future<void> _checkLease(String lease) async {
+    if (_preempted) return;
+    if (await _store.canRunnerContinue(lease)) return;
+    _preempted = true;
+    _notificationEpoch++;
+    for (final abort in _activeAborts.values.toList()) {
+      abort.abort();
+    }
+  }
+
+  @override
+  void dispose() {
+    _heartbeatTimer?.cancel();
+    _leaseTimer?.cancel();
+    _ensureRetryTimer?.cancel();
+    super.dispose();
   }
 
   /// Serializes download notification writes. Stale updates are dropped before
@@ -490,7 +631,7 @@ class DownloadManager extends ChangeNotifier {
 
   /// Pushes progress to the UI, notification, and (throttled) disk.
   void _pushProgress(ChapterDownload download, {bool persist = true}) {
-    if (!_running || _paused || !_queue.contains(download)) return;
+    if (!_running || _stopped || !_queue.contains(download)) return;
     notifyListeners();
     final title =
         download.mangaTitle.isEmpty ? 'Downloading' : download.mangaTitle;
@@ -507,7 +648,7 @@ class DownloadManager extends ChangeNotifier {
     unawaited(
       _enqueueNotification(() async {
         if (epoch != _notificationEpoch) return;
-        if (!_running || _paused) return;
+        if (!_running || _stopped) return;
         if (!_queue.contains(item)) return;
         if (DownloadForegroundService.isRunning) {
           final body = pending > 1
@@ -541,6 +682,13 @@ class DownloadManager extends ChangeNotifier {
     return d.pagesDone == 1 || d.pagesDone % 5 == 0;
   }
 
+  Future<void> _requeueAborted(ChapterDownload download) async {
+    if (_preempted || !_queue.contains(download)) return;
+    download.status = DownloadState.queue;
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> _downloadOne(ChapterDownload download) async {
     final abort = DownloadAbortController();
     _activeAborts[download.chapterKey] = abort;
@@ -548,18 +696,18 @@ class DownloadManager extends ChangeNotifier {
     download.pagesDone = 0;
     try {
       await _persist();
-      if (abort.isAborted || _paused) {
-        if (_queue.contains(download)) {
-          download.status = DownloadState.queue;
-          await _persist();
-          notifyListeners();
-        }
+      if (abort.isAborted || _stopped) {
+        await _requeueAborted(download);
         return;
       }
       _pushProgress(download, persist: false);
 
       if (!_chapterMemoLooksReady(download.chapterMemo)) {
         await _ensureChapterMemo(download);
+      }
+      if (abort.isAborted || _stopped) {
+        await _requeueAborted(download);
+        return;
       }
 
       final isJs = await _isJsSource(download.sourceId);
@@ -584,7 +732,7 @@ class DownloadManager extends ChangeNotifier {
           abort: abort,
           onProgress: (chapterUrl, done, total) {
             if (chapterUrl != download.chapterUrl) return;
-            if (abort.isAborted || _paused) return;
+            if (abort.isAborted || _stopped) return;
             download.pagesDone = done;
             download.pagesTotal = total;
             _pushProgress(download);
@@ -593,12 +741,8 @@ class DownloadManager extends ChangeNotifier {
         ok = result.containsKey(download.chapterUrl);
       }
 
-      if (abort.isAborted || _paused) {
-        if (_queue.contains(download)) {
-          download.status = DownloadState.queue;
-          await _persist();
-          notifyListeners();
-        }
+      if (abort.isAborted || _stopped) {
+        await _requeueAborted(download);
         return;
       }
       if (ok) {
@@ -612,18 +756,13 @@ class DownloadManager extends ChangeNotifier {
         await _failDownload(download);
       }
     } on DownloadAbortedException {
-      if (_queue.contains(download)) {
-        download.status = DownloadState.queue;
-        await _persist();
-        notifyListeners();
-      }
+      await _requeueAborted(download);
     } catch (e) {
+      if (_preempted) {
+        return;
+      }
       if (abort.isAborted || _paused) {
-        if (_queue.contains(download)) {
-          download.status = DownloadState.queue;
-          await _persist();
-          notifyListeners();
-        }
+        await _requeueAborted(download);
       } else if (_isTransient(e) && download.attempts < _maxAttempts) {
         // A stalled socket or a dropped connection is common while the app is
         // backgrounded. Requeue instead of failing the chapter, so the queue
@@ -633,7 +772,7 @@ class DownloadManager extends ChangeNotifier {
         download.pagesDone = 0;
         await _persist();
         notifyListeners();
-        await Future<void>.delayed(const Duration(seconds: 5));
+        await _sleepCancellable(abort, const Duration(seconds: 5));
       } else {
         await _failDownload(download, error: e);
       }
@@ -646,6 +785,7 @@ class DownloadManager extends ChangeNotifier {
 
   /// Marks a chapter as failed and removes it from the active queue.
   Future<void> _failDownload(ChapterDownload download, {Object? error}) async {
+    if (_preempted) return;
     download.status = DownloadState.error;
     _queue.remove(download);
     await _persist();
@@ -658,6 +798,18 @@ class DownloadManager extends ChangeNotifier {
         error == null ? label : '$label — $error',
       ),
     );
+  }
+
+  /// Sleeps between retries but wakes up quickly for pause/cancel/preemption.
+  Future<void> _sleepCancellable(
+    DownloadAbortController abort,
+    Duration duration,
+  ) async {
+    final end = DateTime.now().add(duration);
+    while (DateTime.now().isBefore(end)) {
+      if (abort.isAborted || _stopped) return;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
   }
 
   /// True for failures worth another try: the network, not the source, broke.
@@ -698,7 +850,7 @@ class DownloadManager extends ChangeNotifier {
     download.pagesDone = 0;
     _pushProgress(download, persist: false);
 
-    if (abort.isAborted || _paused) return false;
+    if (abort.isAborted || _stopped) return false;
 
     final html = await NovelHtmlContentService(
       repos: repos,
@@ -710,7 +862,7 @@ class DownloadManager extends ChangeNotifier {
       chapterUrl: download.chapterUrl,
       forceNetwork: true,
     );
-    if (abort.isAborted || _paused) return false;
+    if (abort.isAborted || _stopped) return false;
     if (html.trim().isEmpty) return false;
 
     download.pagesDone = 1;
@@ -720,7 +872,21 @@ class DownloadManager extends ChangeNotifier {
 
   /// Resolve hex/Mihon id and load the APK into Dalvik before download.
   /// Cold downloads (and WorkManager) otherwise hit "Source not loaded".
-  Future<String> _ensureDalvikSourceLoaded(String sourceId) async {
+  Future<String> _ensureDalvikSourceLoaded(String sourceId) {
+    final cached = _sourceLoads[sourceId];
+    if (cached != null) return cached;
+    final future = _loadDalvikSource(sourceId);
+    _sourceLoads[sourceId] = future;
+    future.catchError((_) {
+      if (identical(_sourceLoads[sourceId], future)) {
+        _sourceLoads.remove(sourceId);
+      }
+      return sourceId;
+    });
+    return future;
+  }
+
+  Future<String> _loadDalvikSource(String sourceId) async {
     final repos = _repos;
     if (repos == null) return sourceId;
     final ext = await findInstalledExtension(repos, sourceId);
@@ -792,63 +958,118 @@ class DownloadManager extends ChangeNotifier {
     );
     await chDir.create(recursive: true);
 
-    final client = http.Client();
-    abort.attach(client);
-    try {
-      var nextIndex = 0;
-      Object? firstError;
-      var failed = false;
+    final gate = _pageGates.putIfAbsent(
+      download.sourceId,
+      () => _PageGate(_pageConcurrency),
+    );
+    var nextIndex = 0;
+    Object? firstError;
+    var failed = false;
 
-      Future<void> worker() async {
-        while (true) {
-          if (abort.isAborted || _paused || failed) return;
-          if (nextIndex >= pages.length) return;
-          final i = nextIndex++;
-          final page = pages[i];
-          try {
-            final file = File('${chDir.path}/${page.index}.jpg');
-            if (!await file.exists() || await file.length() == 0) {
-              final req = http.Request('GET', Uri.parse(page.url));
-              if (page.headers != null) {
-                req.headers.addAll(page.headers!);
-              }
-              final streamed = await client.send(req).timeout(
-                    const Duration(seconds: 60),
-                  );
-              if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-                throw Exception('JS page download HTTP ${streamed.statusCode}');
-              }
-              // Idle timeout: a page that keeps sending bytes never expires.
-              final bytes = <int>[];
-              await for (final chunk in streamed.stream
-                  .timeout(const Duration(minutes: 2))) {
-                bytes.addAll(chunk);
-              }
-              await file.writeAsBytes(bytes, flush: true);
-            }
-            if (abort.isAborted || _paused) return;
-            download.pagesDone++;
-            _pushProgress(download);
-          } catch (e) {
-            firstError ??= e;
-            failed = true;
-            return;
+    Future<void> worker() async {
+      while (true) {
+        if (abort.isAborted || _stopped || failed) return;
+        if (nextIndex >= pages.length) return;
+        final page = pages[nextIndex++];
+        try {
+          final file = File('${chDir.path}/${page.index}.jpg');
+          if (!await file.exists() || await file.length() == 0) {
+            await _fetchJsPage(
+              gate: gate,
+              abort: abort,
+              page: page,
+              file: file,
+            );
           }
+          if (abort.isAborted || _stopped) return;
+          download.pagesDone++;
+          _pushProgress(download);
+        } catch (e) {
+          firstError ??= e;
+          failed = true;
+          return;
         }
       }
-
-      final workerCount =
-          pages.length < _pageConcurrency ? pages.length : _pageConcurrency;
-      await Future.wait([
-        for (var w = 0; w < workerCount; w++) worker(),
-      ]);
-      if (failed && firstError != null && !abort.isAborted && !_paused) {
-        throw firstError!;
-      }
-      return !abort.isAborted && !_paused;
-    } finally {
-      client.close();
     }
+
+    final workerCount =
+        pages.length < _pageConcurrency ? pages.length : _pageConcurrency;
+    await Future.wait([
+      for (var w = 0; w < workerCount; w++) worker(),
+    ]);
+    if (failed && firstError != null && !abort.isAborted && !_stopped) {
+      throw firstError!;
+    }
+    return !abort.isAborted && !_stopped;
+  }
+
+  /// Fetches one JS page with up to 3 attempts, sharing [gate] with the other
+  /// chapters of the same source so the host never sees too many requests.
+  Future<void> _fetchJsPage({
+    required _PageGate gate,
+    required DownloadAbortController abort,
+    required MPage page,
+    required File file,
+  }) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (abort.isAborted || _stopped) return;
+      await gate.acquire();
+      http.Client? client;
+      try {
+        if (abort.isAborted || _stopped) return;
+        // One client per attempt: closing it aborts a timed-out request before
+        // the retry starts, without touching other page workers.
+        client = http.Client();
+        abort.attach(client);
+        final req = http.Request('GET', Uri.parse(page.url));
+        if (page.headers != null) {
+          req.headers.addAll(page.headers!);
+        }
+        final streamed = await client.send(req).timeout(
+              const Duration(seconds: 60),
+              onTimeout: () => throw TimeoutException(
+                'Page ${page.index} timed out',
+              ),
+            );
+        if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+          throw Exception('Page ${page.index} HTTP ${streamed.statusCode}');
+        }
+        final bytes = <int>[];
+        await for (final chunk in streamed.stream.timeout(
+          const Duration(minutes: 2),
+          onTimeout: (sink) {
+            sink.addError(TimeoutException('Page ${page.index} stalled'));
+            sink.close();
+          },
+        )) {
+          if (abort.isAborted || _stopped) return;
+          bytes.addAll(chunk);
+        }
+        if (bytes.isEmpty) {
+          throw Exception('Page ${page.index} returned no data');
+        }
+        final tmp = File('${file.path}.tmp');
+        await tmp.writeAsBytes(bytes, flush: true);
+        if (await file.exists()) await file.delete();
+        await tmp.rename(file.path);
+        return;
+      } catch (e) {
+        lastError = e;
+      } finally {
+        final current = client;
+        if (current != null) {
+          abort.detach(current);
+          current.close();
+        }
+        gate.release();
+      }
+      if (abort.isAborted || _stopped) return;
+      if (attempt < 2) {
+        await _sleepCancellable(abort, Duration(seconds: 2 << attempt));
+      }
+    }
+    throw lastError ?? Exception('Page ${page.index} failed');
   }
 
   Future<void> _markDownloaded(ChapterDownload download) async {
@@ -905,10 +1126,30 @@ class DownloadManager extends ChangeNotifier {
     try {
       if (repos != null) {
         final source = await resolveExtensionMSource(repos, download.sourceId);
-        final list = await _dispatch.getChapterList(
-          source,
-          download.mangaUrl,
-          memo: download.mangaMemo.isNotEmpty ? download.mangaMemo : null,
+        final key = '${download.sourceId}|${download.mangaUrl}';
+        var future = _chapterListFetches[key];
+        if (future == null) {
+          future = _dispatch.getChapterList(
+            source,
+            download.mangaUrl,
+            memo: download.mangaMemo.isNotEmpty ? download.mangaMemo : null,
+          );
+          _chapterListFetches[key] = future;
+          future.catchError((_) {
+            if (identical(_chapterListFetches[key], future)) {
+              _chapterListFetches.remove(key);
+            }
+            return <MChapter>[];
+          });
+        }
+        final list = await future.timeout(
+          const Duration(seconds: 20),
+          onTimeout: () {
+            if (identical(_chapterListFetches[key], future)) {
+              _chapterListFetches.remove(key);
+            }
+            throw TimeoutException('Chapter list timed out');
+          },
         );
         for (final ch in list) {
           if (ch.url != download.chapterUrl) continue;
@@ -942,7 +1183,11 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _persist() {
-    final next = _persistChain.then((_) => _store.save(_queue));
+    if (_preempted) return Future<void>.value();
+    final next = _persistChain.then((_) async {
+      if (_preempted) return;
+      await _store.save(_queue);
+    });
     _persistChain = next.catchError((_) {});
     return next;
   }
@@ -969,6 +1214,33 @@ class DownloadManager extends ChangeNotifier {
     try {
       await Workmanager().cancelByUniqueName(downloadTaskName);
     } catch (_) {}
+  }
+}
+
+/// Small async semaphore shared by page fetchers of one source.
+class _PageGate {
+  _PageGate(this.limit);
+
+  final int limit;
+  int _active = 0;
+  final List<Completer<void>> _waiters = [];
+
+  Future<void> acquire() {
+    if (_active < limit) {
+      _active++;
+      return Future<void>.value();
+    }
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    return waiter.future;
+  }
+
+  void release() {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeAt(0).complete();
+    } else if (_active > 0) {
+      _active--;
+    }
   }
 }
 

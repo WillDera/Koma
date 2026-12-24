@@ -111,6 +111,8 @@ class DalvikServer(
      * Updates and the detail screen often race.
      */
     private val mangaUpdateLocks = ConcurrentHashMap<String, Mutex>()
+    /** Shared per-source page download gate across concurrent chapters. */
+    private val downloadPageGates = ConcurrentHashMap<String, Semaphore>()
     /** HttpSources from the most recent SourceFactory load (cleared after aliasing). */
     @Volatile
     private var lastFactorySiblings: List<HttpSource> = emptyList()
@@ -237,6 +239,7 @@ class DalvikServer(
 
     // -- Stateful extension registry (primary path) ------------------------
 
+    @Synchronized
     private fun handleLoadExtension(root: JsonObject): String {
         val apkPath = root.str("apkPath") ?: return errorJson("missing apkPath")
         val className = root.str("className")
@@ -1152,6 +1155,11 @@ class DalvikServer(
             val pageConcurrency = 4
 
             withLoadedExtension(root.str("sourceId"), data) { src ->
+                val gateOwner = sourceId.ifBlank { src.id.toString() }
+                val gate = downloadPageGates.putIfAbsent(
+                    gateOwner,
+                    Semaphore(pageConcurrency),
+                ) ?: downloadPageGates.getValue(gateOwner)
                 val mangaKey = sha256(mangaUrl).take(16)
                 val baseDir = File(context.filesDir, "manga/$sourceId/$mangaKey")
                 baseDir.mkdirs()
@@ -1195,7 +1203,6 @@ class DalvikServer(
                         val localPaths = arrayOfNulls<String>(pages.size)
                         val successCount = AtomicInteger(0)
                         val completed = AtomicInteger(0)
-                        val gate = Semaphore(pageConcurrency)
                         runBlocking {
                             coroutineScope {
                                 pages.withIndex().map { (slot, page) ->
